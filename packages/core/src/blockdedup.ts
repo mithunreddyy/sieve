@@ -51,41 +51,62 @@ function blankWindow(lines: string[], h: Float64Array, i: number): boolean {
   return true;
 }
 
+interface SourceEntry {
+  id: string;
+  h: Float64Array;
+  keys: number[];
+  hits: number;
+  lastUsed: number;
+}
+
 export class BlockIndex {
   private readonly windows = new Map<number, number>();
   /** Sources by slot number; an evicted source leaves an empty slot, so packed slots stay valid. */
-  private readonly sources: Array<{ id: string; h: Float64Array; keys: number[] } | undefined> = [];
-  private oldest = 0;
+  private readonly sources: Array<SourceEntry | undefined> = [];
+  private tick = 0;
 
   constructor(private readonly maxWindows = MAX_WINDOWS) {}
 
-  /** Index an output the reader received whole. When full, the oldest outputs are forgotten first. */
+  /** Index an output the reader received whole. When full, LFU-LRU evicts the coldest source. */
   add(id: string, lines: string[]): void {
     if (lines.length < WINDOW || this.sources.some((s) => s?.id === id)) return;
     const h = hashes(lines);
     const keys: number[] = [];
-    const src = this.sources.push({ id, h, keys }) - 1;
+    const src = this.sources.push({ id, h, keys, hits: 0, lastUsed: ++this.tick }) - 1;
     const last = Math.min(lines.length, LINE_SPAN) - WINDOW;
     for (let i = 0; i <= last; i++) {
       if (blankWindow(lines, h, i)) continue;
       const k = windowKey(h, i);
       if (this.windows.has(k)) continue;
-      while (this.windows.size >= this.maxWindows && this.oldest < src) this.evict();
+      while (this.windows.size >= this.maxWindows && this.evict(src)) {}
       if (this.windows.size >= this.maxWindows) break;
       this.windows.set(k, src * LINE_SPAN + i);
       keys.push(k);
     }
   }
 
-  private evict(): void {
-    const s = this.sources[this.oldest];
-    if (s) {
-      const own = this.oldest;
-      for (const k of s.keys)
-        if (Math.floor(this.windows.get(k)! / LINE_SPAN) === own) this.windows.delete(k);
-      this.sources[this.oldest] = undefined;
+  private evict(protectedSrc: number): boolean {
+    let victim = -1;
+    let bestHits = Infinity;
+    let bestUsed = Infinity;
+    for (let idx = 0; idx < this.sources.length; idx++) {
+      if (idx === protectedSrc) continue;
+      const s = this.sources[idx];
+      if (!s) continue;
+      if (s.hits < bestHits || (s.hits === bestHits && s.lastUsed < bestUsed)) {
+        victim = idx;
+        bestHits = s.hits;
+        bestUsed = s.lastUsed;
+      }
     }
-    this.oldest++;
+    if (victim < 0) return false;
+    const s = this.sources[victim]!;
+    for (const k of s.keys) {
+      const cur = this.windows.get(k);
+      if (cur !== undefined && Math.floor(cur / LINE_SPAN) === victim) this.windows.delete(k);
+    }
+    this.sources[victim] = undefined;
+    return true;
   }
 
   /** Blocks of `lines` already indexed: at least WINDOW lines and MIN_RUN_BYTES, never overlapping. */
@@ -96,16 +117,21 @@ export class BlockIndex {
     const err = lines.map((l) => isErrorLine(l));
     let i = 0;
     while (i + WINDOW <= lines.length) {
-      const packed = blankWindow(lines, h, i) ? undefined : this.windows.get(windowKey(h, i));
-      const source = packed === undefined ? undefined : this.sources[Math.floor(packed / LINE_SPAN)];
-      if (packed !== undefined && source) {
-        const hit = { src: Math.floor(packed / LINE_SPAN), line: packed % LINE_SPAN };
-        const s = source.h;
+      if (blankWindow(lines, h, i)) {
+        i++;
+        continue;
+      }
+      const packedExact = this.windows.get(windowKey(h, i));
+      const srcExact =
+        packedExact === undefined ? undefined : this.sources[Math.floor(packedExact / LINE_SPAN)];
+      if (packedExact !== undefined && srcExact) {
+        const lineOff = packedExact % LINE_SPAN;
+        const s = srcExact.h;
         let len = 0;
         while (
           i + len < lines.length &&
-          hit.line + len < s.length &&
-          h[i + len] === s[hit.line + len] &&
+          lineOff + len < s.length &&
+          h[i + len] === s[lineOff + len] &&
           !err[i + len]
         )
           len++;
@@ -113,7 +139,9 @@ export class BlockIndex {
           let bytes = 0;
           for (let j = i; j < i + len; j++) bytes += byteLength(lines[j]!) + 1;
           if (bytes >= MIN_RUN_BYTES) {
-            runs.push({ from: i + 1, to: i + len, srcId: source.id, srcFrom: hit.line + 1 });
+            srcExact.hits++;
+            srcExact.lastUsed = ++this.tick;
+            runs.push({ from: i + 1, to: i + len, srcId: srcExact.id, srcFrom: lineOff + 1 });
             i += len;
             continue;
           }

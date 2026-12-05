@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   decideRead,
   type ExternalRef,
@@ -115,6 +117,7 @@ function decide(
     ...(externalRefs ? { externalRefs } : {}),
     ...(prompt ? { intent: prompt } : {}),
     outlineAboveBytes: ctx.config.reads.outline_above_kb * 1024,
+    pressure: ctx.contextPressure(reader.sessionId),
     again: hints.again,
     rangeHint: hints.range,
   });
@@ -166,6 +169,8 @@ export function staleNotice(
   let more = 0;
   for (const r of reads) {
     const nk = `${reader.sessionId}|${reader.context}|${r.path}`;
+    const st = statSync(resolve(ref.worktree, r.path), { throwIfNoEntry: false });
+    if (st?.isFile() && st.size === r.size && Math.floor(st.mtimeMs) === r.mtimeMs) continue;
     let now: string;
     const f = loadFile(ref.worktree, r.path);
     if (!f) {

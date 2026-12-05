@@ -61,9 +61,12 @@ export function runExtractors(input: ExtractInput): Extraction | null {
     const exBudget = scaledBudget(input.budget, ex.id, input.budgetScales);
     const r = ex.extract(exBudget === input.budget ? input : { ...input, budget: exBudget });
     if (!r?.body.trim()) continue;
-    const limit = r.keptVerbatim ? exBudget * 3 : exBudget;
+    let limit = r.keptVerbatim ? exBudget * 3 : exBudget;
+    const hasMax = input.maxBodyBytes !== undefined && Number.isFinite(input.maxBodyBytes);
+    if (hasMax) limit = Math.min(limit, Math.max(256, Math.floor(input.maxBodyBytes!)));
     if (byteLength(r.body) <= limit) return r;
     const ls = r.body.split("\n");
+    const bodyLimit = hasMax ? Math.max(128, limit - 96) : limit;
     const keep: string[] = [];
     let used = 0;
     let i = 0;
@@ -71,17 +74,17 @@ export function runExtractors(input: ExtractInput): Extraction | null {
     // third of it, so the lines after it, usually the actual values, still fit. Found: a JSON receipt
     // whose body was empty, then one that held only a key list. The whole line is in the archive.
     let firstCut = "";
-    if (ls.length && byteLength(ls[0]!) + 1 > limit) {
+    if (ls.length && byteLength(ls[0]!) + 1 > bodyLimit) {
       const head = Buffer.from(ls[0]!, "utf8")
-        .subarray(0, Math.floor(limit / 3))
+        .subarray(0, Math.floor(bodyLimit / 3))
         .toString("utf8")
         .replace(/\uFFFD$/, "");
       keep.push(`${head}…`);
       used = byteLength(head) + 4;
-      firstCut = ` (first line cut at ${Math.floor(limit / 3)} bytes)`;
+      firstCut = ` (first line cut at ${Math.floor(bodyLimit / 3)} bytes)`;
       i = 1;
     }
-    for (; i < ls.length && used + byteLength(ls[i]!) + 1 <= limit; i++) {
+    for (; i < ls.length && used + byteLength(ls[i]!) + 1 <= bodyLimit; i++) {
       keep.push(ls[i]!);
       used += byteLength(ls[i]!) + 1;
     }

@@ -5,12 +5,14 @@ import { runCalibrationBench } from "./calibrate.ts";
 import { runCompressBench } from "./compress.ts";
 import { runLatency } from "./latency.ts";
 import { renderLineEval } from "./lines.ts";
+import { renderLongReplay, runLongReplay } from "./long_replay.ts";
 import { loadRecords, renderMatrix } from "./matrix.ts";
 import { analysePaired, renderPaired } from "./paired.ts";
 import { runReadBench } from "./reads.ts";
 import { type ReplayRow, runFixtureReplay, runSyntheticReplay } from "./replay.ts";
 import { runRerankEval } from "./rerank.ts";
 import { renderSearchEval, runSearchEval, SEARCH_GRID } from "./searcheval.ts";
+import { renderTrainingReport, runTrainingLoop } from "./tune.ts";
 
 const which = process.argv[2] ?? "all";
 let failed = false;
@@ -168,6 +170,32 @@ if (which === "agent-e2e") {
     const r = await runAgentE2E(a, { run, record: run ? "docs/e2e" : undefined });
     if (r && !r.passed) failed = true;
   }
+}
+
+if (which === "sessions") {
+  const r = await runLongReplay();
+  if (process.argv.includes("--json")) {
+    console.log(JSON.stringify(r, null, 2));
+    process.exit(r.passed ? 0 : 1);
+  }
+  console.log(renderLongReplay(r));
+  if (!r.passed) failed = true;
+}
+
+if (which === "train") {
+  const outIdx = process.argv.indexOf("--out");
+  const outJson = outIdx !== -1 ? process.argv[outIdx + 1] : undefined;
+  const r = await runTrainingLoop({ ...(outJson ? { outJson } : {}) });
+  if (process.argv.includes("--json")) {
+    console.log(JSON.stringify(r, null, 2));
+    process.exit(r.passed ? 0 : 1);
+  }
+  if (process.argv.includes("--toml")) {
+    console.log(renderTrainingReport(r, { tomlOnly: true }));
+    process.exit(r.passed ? 0 : 1);
+  }
+  console.log(renderTrainingReport(r));
+  if (!r.passed) failed = true;
 }
 
 console.log(failed ? "\nBench gate: FAIL" : "\nBench gate: pass");

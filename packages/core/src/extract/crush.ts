@@ -294,24 +294,36 @@ function changepoints(items: unknown[]): Map<number, number> {
 }
 
 /**
- * Items holding rare tool-call terms, best first: the sum of log(n/df) over the terms each holds,
- * counted twice when the term is in a short top-level value (a title, a name), not only in a body.
+ * Items holding rare tool-call terms, scored with IDF + multi-term coverage: sum of log(n/df)
+ * over the terms each holds (counted twice when in a short top-level value), multiplied by
+ * (1 + 0.4 * matchedTerms / uniqueRareAnchors).
  */
-function matches(texts: Array<{ full: string; short: string }>, anchors: string[]): number[] {
+function matchScores(texts: Array<{ full: string; short: string }>, anchors: string[]): Map<number, number> {
+  const scores = new Map<number, number>();
   const n = texts.length;
-  if (!anchors.length || n < 2) return [];
-  const score = new Float64Array(n);
-  for (const t of new Set(anchors)) {
+  if (!anchors.length || n < 2) return scores;
+  const unique = [...new Set(anchors)];
+  const raw = new Float64Array(n);
+  const hitsCount = new Uint16Array(n);
+  let activeAnchors = 0;
+  for (const t of unique) {
     const hits: number[] = [];
     for (let i = 0; i < n; i++) if (texts[i]!.full.includes(t)) hits.push(i);
     if (!hits.length || hits.length > Math.max(1, n * 0.2)) continue;
+    activeAnchors++;
     const w = Math.log(n / hits.length);
-    for (const i of hits) score[i]! += texts[i]!.short.includes(t) ? 2 * w : w;
+    for (const i of hits) {
+      raw[i]! += texts[i]!.short.includes(t) ? 2 * w : w;
+      hitsCount[i]!++;
+    }
   }
-  return [...score.keys()]
-    .filter((i) => score[i]! > 0)
-    .sort((a, b) => score[b]! - score[a]! || a - b)
-    .slice(0, MAX_MATCH);
+  if (!activeAnchors) return scores;
+  for (let i = 0; i < n; i++) {
+    if (raw[i]! > 0) {
+      scores.set(i, raw[i]! * (1 + 0.4 * (hitsCount[i]! / activeAnchors)));
+    }
+  }
+  return scores;
 }
 
 /** One line over all items: value counts for low-cardinality fields, ranges for numbers. */
@@ -410,15 +422,21 @@ export function crushArray(all: unknown[], opts: CrushOptions): CrushResult {
           : "",
       }))
     : [];
-  const matchIdx = matches(
+  const mScores = matchScores(
     texts,
     opts.anchors.map((a) => a.toLowerCase()),
   );
-  const outlierIdx = [...outliers(items)]
+  const matchIdx = [...mScores.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+    .slice(0, Math.max(MAX_MATCH, 8))
+    .map(([i]) => i);
+  const outMap = outliers(items);
+  const outlierIdx = [...outMap]
     .sort((a, b) => b[1] - a[1] || a[0] - b[0])
     .slice(0, MAX_OUTLIERS)
     .map(([i]) => i);
-  const cpIdx = [...changepoints(items)]
+  const cpMap = changepoints(items);
+  const cpIdx = [...cpMap]
     .sort((a, b) => b[1] - a[1] || a[0] - b[0])
     .slice(0, MAX_CHANGEPOINTS)
     .map(([i]) => i);
@@ -436,36 +454,100 @@ export function crushArray(all: unknown[], opts: CrushOptions): CrushResult {
     mark(i, "error");
     errRoom -= f.bytes;
   }
-  const order: Array<[number, Why]> = [
-    ...matchIdx.map((i): [number, Why] => [i, "match"]),
-    ...outlierIdx.map((i): [number, Why] => [i, "outlier"]),
-    ...cpIdx.map((i): [number, Why] => [i, "changepoint"]),
-    ...Array.from({ length: Math.min(headCount, n) }, (_, i): [number, Why] => [i, "head"]),
-    [n - 1, "tail"],
-  ];
-  for (const [i, w] of order) {
+
+  // Build candidate pool with explicit reason tags (ordered by priority) for utility-per-byte ranking.
+  const candReasons = new Map<number, Why[]>();
+  const addCand = (i: number, w: Why) => {
     if (chosen.has(i)) {
       mark(i, w);
-      continue;
+      return;
     }
-    const f = fit(items[i], opts.reduce, room);
-    if (f.bytes > room) {
-      if (chosen.size) continue;
-    }
-    chosen.set(i, f.value);
-    mark(i, w);
-    room -= f.bytes;
+    const l = candReasons.get(i);
+    if (!l) candReasons.set(i, [w]);
+    else if (!l.includes(w)) l.push(w);
+  };
+  for (const i of matchIdx) addCand(i, "match");
+  for (const i of outlierIdx) addCand(i, "outlier");
+  for (const i of cpIdx) addCand(i, "changepoint");
+  for (let i = 0; i < Math.min(headCount, n); i++) addCand(i, "head");
+  addCand(n - 1, "tail");
+  if (n >= 40 && distinct >= 6) {
+    const seedSet = new Set<number>([...chosen.keys(), ...candReasons.keys()]);
+    for (const i of diverseCenters(items, seedSet, MAX_DIVERSE * 2)) addCand(i, "diverse");
   }
 
-  // Deterministic k-center diversity fill for large multi-template payloads when budget remains.
-  if (n >= 40 && distinct >= 6 && room >= 1200) {
-    for (const i of diverseCenters(items, new Set(chosen.keys()), MAX_DIVERSE)) {
-      const f = fit(items[i], opts.reduce, room);
-      if (f.bytes > room) continue;
-      chosen.set(i, f.value);
-      mark(i, "diverse");
-      room -= f.bytes;
+  const featCache = new Map<number, Set<number>>();
+  const featOf = (i: number) => {
+    let s = featCache.get(i);
+    if (!s) {
+      s = sigFeatures(items[i]);
+      featCache.set(i, s);
     }
+    return s;
+  };
+  const baseUtility = (i: number, reasons: Why[]): number => {
+    let u = 0;
+    const ms = mScores.get(i) ?? 0;
+    const os = outMap.get(i) ?? 0;
+    const cs = cpMap.get(i) ?? 0;
+    if (ms > 0) u = 10_000 + ms * 1_000;
+    else if (os > 0) u = 1_000 + os * 100;
+    else if (cs > 0) u = 300 + cs * 50;
+    else if (reasons.includes("tail") || i === 0) u = 90;
+    else if (reasons.includes("head")) u = 75;
+    else u = 60;
+    if (ms > 0 && os > 0) u += 200;
+    if ((ms > 0 || os > 0) && cs > 0) u += 100;
+    return u;
+  };
+
+  const remaining = new Set<number>(candReasons.keys());
+  const fitCache = new Map<number, { value: unknown; bytes: number; budgetAtFit: number }>();
+  const getFit = (i: number) => {
+    const cached = fitCache.get(i);
+    if (cached && (cached.bytes <= room || cached.budgetAtFit <= room)) return cached;
+    const f = fit(items[i], opts.reduce, room);
+    const entry = { value: f.value, bytes: f.bytes, budgetAtFit: room };
+    fitCache.set(i, entry);
+    return entry;
+  };
+
+  while (remaining.size > 0) {
+    const seedFeats = [...chosen.keys()].slice(0, 32).map(featOf);
+    let bestIdx = -1;
+    let bestScore = -1;
+    let bestBase = -1;
+    let bestFit: { value: unknown; bytes: number } | null = null;
+
+    for (const i of remaining) {
+      const f = getFit(i);
+      if (f.bytes > room && chosen.size > 0) continue;
+      let minDist = 1;
+      if (seedFeats.length > 0) {
+        const fi = featOf(i);
+        for (const sf of seedFeats) {
+          const d = jaccardDist(fi, sf);
+          if (d < minDist) minDist = d;
+        }
+      }
+      const bu = baseUtility(i, candReasons.get(i)!);
+      const utilPerByte = (bu * (1 + 0.5 * minDist)) / Math.max(32, f.bytes) ** 0.7;
+      if (
+        utilPerByte > bestScore ||
+        (utilPerByte === bestScore && (bu > bestBase || (bu === bestBase && i < bestIdx)))
+      ) {
+        bestIdx = i;
+        bestScore = utilPerByte;
+        bestBase = bu;
+        bestFit = f;
+      }
+    }
+
+    if (bestIdx < 0 || !bestFit) break;
+    remaining.delete(bestIdx);
+    chosen.set(bestIdx, bestFit.value);
+    for (const w of candReasons.get(bestIdx)!) mark(bestIdx, w);
+    room -= bestFit.bytes;
   }
 
   const kept = [...chosen.keys()]

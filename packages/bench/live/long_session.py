@@ -55,6 +55,23 @@ def setup_settings(user_settings_path: str) -> tuple[str, str]:
     return neutral, with_sieve
 
 
+def capture_sieve_json(bin_path: str, subcmd: list[str], cwd: str, env: dict[str, str]) -> object:
+    try:
+        proc = subprocess.run([bin_path, *subcmd], cwd=cwd, env=env, capture_output=True, text=True, timeout=15)
+        if proc.returncode == 0 and proc.stdout.strip():
+            try:
+                return json.loads(proc.stdout)
+            except ValueError:
+                return {"raw": proc.stdout.strip()[:500]}
+        return {
+            "returncode": proc.returncode,
+            "stderr": proc.stderr.strip()[:300],
+            "stdout": proc.stdout.strip()[:300],
+        }
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
 def run_one(
     task_name: str,
     task_spec: dict,
@@ -175,9 +192,14 @@ def run_one(
                 result_evt = evt
 
         if not result_evt:
+            sieve_telemetry = None
             if arm == "sieve":
+                sieve_telemetry = {
+                    "status": capture_sieve_json(f"{REPO}/dist/sieve", ["status", "--json"], proj, env),
+                    "calibrate": capture_sieve_json(f"{REPO}/dist/sieve", ["calibrate", "--json"], proj, env),
+                }
                 subprocess.run([f"{REPO}/dist/sieve", "daemon", "stop"], env=env, capture_output=True)
-            return {
+            err_row = {
                 "id": rid,
                 "task": task_name,
                 "arm": arm,
@@ -185,6 +207,9 @@ def run_one(
                 "error": f"phase {phase['name']}: {(proc.stderr or proc.stdout)[-300:]}",
                 "phases": phase_logs,
             }
+            if sieve_telemetry is not None:
+                err_row["sieve_telemetry"] = sieve_telemetry
+            return err_row
 
         if phase.get("compact"):
             compactions += 1
@@ -210,7 +235,12 @@ def run_one(
             }
         )
 
+    sieve_telemetry = None
     if arm == "sieve" and not dry_run:
+        sieve_telemetry = {
+            "status": capture_sieve_json(f"{REPO}/dist/sieve", ["status", "--json"], proj, env),
+            "calibrate": capture_sieve_json(f"{REPO}/dist/sieve", ["calibrate", "--json"], proj, env),
+        }
         subprocess.run([f"{REPO}/dist/sieve", "daemon", "stop"], env=env, capture_output=True)
 
     if dry_run:
@@ -227,7 +257,7 @@ def run_one(
         }
 
     ok = all(tok in final_answer for tok in task_spec["check"])
-    return {
+    row = {
         "id": rid,
         "task": task_name,
         "arm": arm,
@@ -247,6 +277,9 @@ def run_one(
         "phases": phase_logs,
         "answer": final_answer[:400],
     }
+    if sieve_telemetry is not None:
+        row["sieve_telemetry"] = sieve_telemetry
+    return row
 
 
 def main() -> int:

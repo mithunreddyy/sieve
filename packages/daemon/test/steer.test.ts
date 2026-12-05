@@ -31,12 +31,14 @@ const ran = (s: string, command: string, lines: number) =>
     tool_name: "Bash",
     tool_input: { command },
     tool_response: {
-      stdout: Array.from(
-        { length: lines },
-        (_, i) => `entry ${i} lorem ipsum dolor sit amet consectetur`,
-      ).join("\n"),
+      stdout: Array.from({ length: lines }, (_, i) => {
+        if (lines < 200) return `entry ${i} lorem ipsum dolor sit amet`;
+        const tag = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf"][i % 7];
+        const verb = ["mismatch", "overflow", "timeout", "corrupt", "refused"][i % 5];
+        return `${tag}_${verb}_${i} hex=${(0x100000 + i * 7919).toString(16)} ref=${i * 17}`;
+      }).join("\n"),
       stderr: "",
-      interrupted: false,
+      interrupted: lines >= 200,
     },
   });
 const pre = (s: string, command: string) =>
@@ -79,7 +81,7 @@ describe("which commands may be steered", () => {
 
 describe("steering a session", () => {
   test("a command that printed a lot is declined once, with a sieve_run call; the repeat goes through", async () => {
-    await ran("S1", "git log --stat", 1500); // a few thousand tokens of output
+    await ran("S1", "git log --stat", 420); // >6k tokens kept verbatim in context
     const first = denied(await pre("S1", "git log --stat"));
     expect(first).toContain("`git log` printed about");
     expect(first).toContain('sieve_run {"language":"shell","code":"git log --stat"');
@@ -87,6 +89,19 @@ describe("steering a session", () => {
     expect(denied(await pre("S1", "git log --stat"))).toBeNull(); // the same call goes through
     expect(denied(await pre("S1", "git log --stat"))).toBe(first); // and is steerable again afterwards
     expect(daemon.ctx.counters.steered).toBe(2);
+  });
+
+  test("foldable repetitive output stays cheap after PostToolUse fold and never wastes a steering turn", async () => {
+    await hook("S-FOLD", "PostToolUse", {
+      tool_name: "Bash",
+      tool_input: { command: "cat repetitive.log" },
+      tool_response: {
+        stdout: Array.from({ length: 1500 }, (_, i) => `entry ${i} lorem ipsum dolor sit amet`).join("\n"),
+        stderr: "",
+        interrupted: false,
+      },
+    });
+    expect(denied(await pre("S-FOLD", "cat repetitive.log"))).toBeNull();
   });
 
   test("a different command of the same family is steered too; another family is not", async () => {
@@ -102,7 +117,7 @@ describe("steering a session", () => {
   });
 
   test("steering off", async () => {
-    await ran("S3", "ls -R", 1500);
+    await ran("S3", "ls -R", 420);
     daemon.ctx.config.steering.enabled = false;
     try {
       expect(denied(await pre("S3", "ls -R"))).toBeNull();

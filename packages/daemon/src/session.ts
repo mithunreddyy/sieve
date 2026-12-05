@@ -353,8 +353,20 @@ export function recallNotice(
     ...(skip ? { skip } : {}),
     limit: 6,
   });
-  const fresh = freshHits(hits, 3);
+  let fresh = freshHits(hits, 3);
   if (!fresh.length) return null;
+  // On non-compacted sessions (epoch 0), suppress weak recall pointers (e.g. a lone identifier or
+  // 1-of-many partial overlap) so Turn 1 does not inject noisy cross-session context.
+  if (store.epoch(reader.sessionId) === 0) {
+    const totalTerms = terms.files.length + terms.idents.length + terms.phrases.length;
+    const minMatched = totalTerms >= 2 ? 2 : 1;
+    const strongSingle = terms.files.length > 0 || terms.phrases.length > 0;
+    // A file-name match is strong on its own; only lone identifiers and partial phrase overlaps are weak.
+    fresh = fresh.filter(
+      (h) => (h.matched >= minMatched || h.matchedFile) && (totalTerms > 1 || strongSingle),
+    );
+    if (!fresh.length) return null;
+  }
   if (!skip) {
     skip = new Set();
     ctx.recalled.set(reader.sessionId, skip);

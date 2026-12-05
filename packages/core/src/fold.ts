@@ -100,30 +100,50 @@ export function fallbackPlan(text: string, budget: FallbackBudget, intent?: stri
       scored.push({ i, score });
       if (score > best) best = score;
     }
+    scored.sort((a, b) => b.score - a.score || a.i - b.i);
     let ib = 0;
+    const pickedIntent: number[] = [];
+    const minScore = best * 0.65;
     for (const { i, score } of scored) {
-      if (score < best || intentLines.length >= 20) continue;
+      if (score < minScore || pickedIntent.length >= 20) continue;
       const shown = numbered(i, lines[i]!);
       const b = byteLength(shown) + 1;
-      if (ib + b > budget.intent) break;
-      intentLines.push(shown);
+      if (ib + b > budget.intent) continue;
+      pickedIntent.push(i);
       ib += b;
     }
+    pickedIntent.sort((a, b) => a - b);
+    for (const i of pickedIntent) intentLines.push(numbered(i, lines[i]!));
   }
   const errorLines: string[] = [];
-  const taken = new Set<number>();
-  let eb = 0;
-  for (let i = h; i < t && eb < budget.errors; i++) {
+  const errIndices: number[] = [];
+  const errFreq = new Map<string, number>();
+  const normErr = (l: string) => l.trim().replace(/\d+/g, "<n>");
+  for (let i = h; i < t; i++) {
     if (!isErrorLine(lines[i]!)) continue;
-    for (let k = i; k < Math.min(i + 3, t); k++) {
-      if (taken.has(k)) continue;
-      const shown = numbered(k, lines[k]!);
-      const b = byteLength(shown) + 1;
-      if (eb + b > budget.errors) break;
-      taken.add(k);
-      errorLines.push(shown);
-      eb += b;
+    errIndices.push(i);
+    const key = normErr(lines[i]!);
+    errFreq.set(key, (errFreq.get(key) ?? 0) + 1);
+  }
+  if (errIndices.length) {
+    // Prioritize unique/rare errors first, and later occurrences over repeated early boilerplate.
+    const rankedErr = [...errIndices].sort(
+      (a, b) => (errFreq.get(normErr(lines[a]!)) ?? 0) - (errFreq.get(normErr(lines[b]!)) ?? 0) || b - a,
+    );
+    const taken = new Set<number>();
+    let eb = 0;
+    for (const i of rankedErr) {
+      if (eb >= budget.errors) break;
+      for (let k = i; k < Math.min(i + 3, t); k++) {
+        if (taken.has(k)) continue;
+        const shown = numbered(k, lines[k]!);
+        const b = byteLength(shown) + 1;
+        if (eb + b > budget.errors) break;
+        taken.add(k);
+        eb += b;
+      }
     }
+    for (const k of [...taken].sort((a, b) => a - b)) errorLines.push(numbered(k, lines[k]!));
   }
   return {
     extractor: "fallback",
@@ -218,6 +238,8 @@ export interface FoldInput {
   partialOf?: number;
   /** Override THRESHOLDS.replaceAbove for tiered history compaction of older medium results. */
   minReplaceBytes?: number;
+  /** Optional context pressure in [0, 1] to tighten fold thresholds and budgets smoothly. */
+  pressure?: number;
   /** Optional per-extractor budget multipliers from `[extract.budget_scales]`. */
   budgetScales?: Readonly<Record<string, number>>;
 }
@@ -270,13 +292,39 @@ export function decideFold(input: FoldInput, item: ArchivedItem | null): FoldDec
           text: `${cleaned}\n[sieve ${item.id}] terminal codes removed; original: sieve_get {"id":"${item.id}"}`,
         }
       : { kind: "pass" };
-  const replaceAbove = input.minReplaceBytes ?? THRESHOLDS.replaceAbove;
-  if (input.isError || byteLength(cleaned) <= replaceAbove) return cleanedOnly();
+  const p =
+    input.pressure !== undefined && Number.isFinite(input.pressure)
+      ? Math.min(1, Math.max(0, input.pressure))
+      : 0;
+  const replaceAbove = input.minReplaceBytes ?? Math.round(THRESHOLDS.replaceAbove * (1 - 0.6 * p));
+  if (byteLength(cleaned) <= replaceAbove) return cleanedOnly();
   const scales = input.budgetScales ? clampScales(input.budgetScales, input.compact) : undefined;
+  const hookExtractBudget = Math.round(HOOK_EXTRACT_BUDGET * (1 - 0.55 * p));
+  const compactOverhead = input.compact
+    ? byteLength(
+        renderExtraction(
+          item,
+          {
+            extractor: "placeholder",
+            body: "",
+            dropped: ["100 lines past the 1 KB budget"],
+            keptVerbatim: false,
+          },
+          byteLength(text),
+          input.preface,
+          input.partialOf,
+        ),
+      )
+    : 0;
+  const maxBodyBytes = input.compact
+    ? Math.max(384, Math.min(1280, PREVIEW_WINDOW - compactOverhead - 24))
+    : undefined;
   const ex = runExtractors({
     text: cleaned,
     isError: input.isError,
-    budget: input.compact ? PREVIEW_EXTRACT_BUDGET : HOOK_EXTRACT_BUDGET,
+    budget: input.compact ? PREVIEW_EXTRACT_BUDGET : hookExtractBudget,
+    ...(maxBodyBytes !== undefined ? { maxBodyBytes } : {}),
+    ...(p > 0 ? { pressure: p } : {}),
     ...(scales ? { budgetScales: scales } : {}),
     ...(input.intent ? { intent: input.intent } : {}),
     ...(input.command ? { command: input.command } : {}),
@@ -286,18 +334,32 @@ export function decideFold(input: FoldInput, item: ArchivedItem | null): FoldDec
   if (ex) {
     const receipt = renderExtraction(item, ex, byteLength(text), input.preface, input.partialOf);
     const fitsBytes = worthIt(text.length, receipt.length);
+    const fitsPreview = !input.compact || byteLength(receipt) <= PREVIEW_WINDOW;
+    if (input.isError) {
+      // On errors, only accept an extractor receipt when every error/failure line stayed verbatim.
+      const errorsPreserved =
+        ex.keptVerbatim === true &&
+        !ex.dropped.some((d) => d.includes("past the")) &&
+        !ex.body.includes("more error lines in this ");
+      if (errorsPreserved && fitsBytes && fitsPreview) {
+        return { kind: "replace", text: receipt, extractor: ex.extractor };
+      }
+      return cleanedOnly();
+    }
     // In the marginal compression zone (10-55% byte drop), verify BPE token monotonicity so
     // formatting/markup overhead never increases billed tokens on non-error outputs.
     const fitsTokens =
-      input.isError ||
       ex.keptVerbatim ||
       receipt.length < text.length * 0.45 ||
       item.tokens <= 0 ||
       receipt.length > 32_768 ||
       countTokens(receipt) < item.tokens;
-    if (fitsBytes && fitsTokens) return { kind: "replace", text: receipt, extractor: ex.extractor };
+    if (fitsBytes && fitsTokens && fitsPreview)
+      return { kind: "replace", text: receipt, extractor: ex.extractor };
   }
-  const fbBudget = input.compact ? PREVIEW_BUDGET : scaleFallbackBudget(HOOK_BUDGET, scales?.fallback);
+  if (input.isError) return cleanedOnly();
+  const baseFbBudget = input.compact ? PREVIEW_BUDGET : scaleFallbackBudget(HOOK_BUDGET, 1 - 0.55 * p);
+  const fbBudget = input.compact ? PREVIEW_BUDGET : scaleFallbackBudget(baseFbBudget, scales?.fallback);
   const plan = fallbackPlan(cleaned, fbBudget, input.intent);
   if (!plan) return cleanedOnly();
   const receipt = renderReceipt(item, plan, byteLength(text), undefined, input.preface, input.partialOf);

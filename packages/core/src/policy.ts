@@ -67,74 +67,109 @@ export function conformalQuantile(scores: readonly number[], alpha: number): num
   return sorted[Math.max(0, rank - 1)]!;
 }
 
+export const DEFAULT_CALIBRATION_DECAY = 0.97;
+
 /**
  * Calibrate per-extractor compression risk & budget scale from observed `(folds, expanded)` telemetry.
- * Net trajectory utility charges `extraTurnTokens` (model context resend + generation) per expansion.
+ * Net trajectory utility charges `extraTurnTokens` (model context resend + generation) per expansion,
+ * scaling dynamically with `meanContextTokens` when provided and optionally applying exponential
+ * recency decay `halfLifeDecay` (e.g. 0.97).
  */
 export function calibrateExtractorPolicies(
   observations: readonly FoldObservation[],
-  opts: { targetAlpha?: number; extraTurnTokens?: number } = {},
+  opts: {
+    targetAlpha?: number;
+    extraTurnTokens?: number;
+    meanContextTokens?: number;
+    halfLifeDecay?: number;
+  } = {},
 ): CalibrationReport {
   const targetAlpha = opts.targetAlpha ?? 0.15;
-  const extraTurnTokens = opts.extraTurnTokens ?? 2_200;
+  const meanCtx =
+    opts.meanContextTokens !== undefined && Number.isFinite(opts.meanContextTokens)
+      ? Math.max(0, opts.meanContextTokens)
+      : undefined;
+  const extraTurnTokens =
+    opts.extraTurnTokens ?? (meanCtx !== undefined ? Math.round(1_200 + 0.05 * meanCtx) : 2_200);
+  const gamma =
+    opts.halfLifeDecay !== undefined && Number.isFinite(opts.halfLifeDecay)
+      ? Math.min(1, Math.max(0.5, opts.halfLifeDecay))
+      : 1;
 
-  const by = new Map<
-    string,
-    { folds: number; expanded: number; tin: number; tout: number; losses: number[] }
-  >();
-
+  const by = new Map<string, FoldObservation[]>();
   let totalFolds = 0;
   let totalExpanded = 0;
-  let totalIn = 0;
-  let totalOut = 0;
 
   for (const o of observations) {
     const key = o.extractor || "fallback";
-    let g = by.get(key);
-    if (!g) {
-      g = { folds: 0, expanded: 0, tin: 0, tout: 0, losses: [] };
-      by.set(key, g);
+    let list = by.get(key);
+    if (!list) {
+      list = [];
+      by.set(key, list);
     }
-    g.folds++;
-    if (o.expanded) g.expanded++;
-    g.tin += o.tokensIn;
-    g.tout += o.tokensOut;
-    // Nonconformity risk score = 1 when expansion occurred relative to compression aggressiveness (ratio out/in).
-    g.losses.push(o.expanded ? 1 - Math.min(1, o.tokensOut / Math.max(1, o.tokensIn)) : 0);
-
+    list.push(o);
     totalFolds++;
     if (o.expanded) totalExpanded++;
-    totalIn += o.tokensIn;
-    totalOut += o.tokensOut;
   }
 
+  let totalWeight = 0;
+  let totalExpandedWeight = 0;
+  let totalIn = 0;
+  let totalOut = 0;
   const policies: CalibratedPolicy[] = [];
-  for (const [extractor, g] of by) {
-    const emp = g.folds > 0 ? g.expanded / g.folds : 0;
-    const wb = wilsonBound(g.expanded, g.folds);
-    const grossSavedTokens = g.tin - g.tout;
-    const netTrajectorySavings = grossSavedTokens - g.expanded * extraTurnTokens;
-    const netYieldRatio = g.tin > 0 ? Number((netTrajectorySavings / g.tin).toFixed(4)) : 0;
-    const q = g.folds >= 8 ? conformalQuantile(g.losses, targetAlpha) : 0;
+
+  for (const [extractor, list] of by) {
+    const n = list.length;
+    let wFolds = 0;
+    let wExpanded = 0;
+    let rawExpanded = 0;
+    let tin = 0;
+    let tout = 0;
+    const losses: number[] = [];
+
+    for (let idx = 0; idx < n; idx++) {
+      const o = list[idx]!;
+      const w = gamma === 1 ? 1 : gamma ** (n - 1 - idx);
+      wFolds += w;
+      if (o.expanded) {
+        wExpanded += w;
+        rawExpanded++;
+      }
+      tin += w * o.tokensIn;
+      tout += w * o.tokensOut;
+      losses.push(o.expanded ? 1 - Math.min(1, o.tokensOut / Math.max(1, o.tokensIn)) : 0);
+    }
+
+    totalWeight += wFolds;
+    totalExpandedWeight += wExpanded;
+    totalIn += tin;
+    totalOut += tout;
+
+    const emp = wFolds > 0 ? wExpanded / wFolds : 0;
+    const wb = wilsonBound(wExpanded, wFolds);
+    const grossSavedTokens = Math.round(tin - tout);
+    const netTrajectorySavings = Math.round(grossSavedTokens - wExpanded * extraTurnTokens);
+    const netYieldRatio = tin > 0 ? Number((netTrajectorySavings / tin).toFixed(4)) : 0;
+    const q = n >= 8 ? conformalQuantile(losses, targetAlpha) : 0;
 
     let recommendedBudgetScale = 1;
     let action: CalibratedPolicy["action"] = "keep";
     if (
-      g.expanded > 0 &&
-      g.folds >= 8 &&
+      rawExpanded > 0 &&
+      n >= 8 &&
       (wb.high >= Math.max(0.4, targetAlpha * 2.5) || netTrajectorySavings < 0 || q >= 0.75)
     ) {
       recommendedBudgetScale = netTrajectorySavings < 0 ? 2 : 1.5;
       action = netTrajectorySavings < 0 ? "relax_2x" : "relax_1.5x";
-    } else if (g.expanded > 0 && g.folds >= 8 && wb.high >= Math.max(0.25, targetAlpha * 1.5)) {
+    } else if (rawExpanded > 0 && n >= 8 && wb.high >= Math.max(0.25, targetAlpha * 1.5)) {
       recommendedBudgetScale = 1.25;
       action = "relax_1.25x";
     }
 
     policies.push({
       extractor,
-      folds: g.folds,
-      expanded: g.expanded,
+      folds: n,
+      expanded: rawExpanded,
       empiricalRate: Number(emp.toFixed(4)),
       wilsonLower95: wb.low,
       wilsonUpper95: wb.high,
@@ -147,17 +182,17 @@ export function calibrateExtractorPolicies(
   }
 
   policies.sort((a, b) => b.folds - a.folds || a.extractor.localeCompare(b.extractor));
-  const totalWb = wilsonBound(totalExpanded, totalFolds);
-  const grossSavedTokens = totalIn - totalOut;
+  const totalWb = wilsonBound(totalExpandedWeight, totalWeight);
+  const grossSavedTokens = Math.round(totalIn - totalOut);
   return {
     targetAlpha,
     extraTurnTokens,
     totalFolds,
     totalExpanded,
-    empiricalRate: totalFolds > 0 ? Number((totalExpanded / totalFolds).toFixed(4)) : 0,
+    empiricalRate: totalWeight > 0 ? Number((totalExpandedWeight / totalWeight).toFixed(4)) : 0,
     wilsonUpper95: totalWb.high,
     grossSavedTokens,
-    netTrajectorySavings: grossSavedTokens - totalExpanded * extraTurnTokens,
+    netTrajectorySavings: Math.round(grossSavedTokens - totalExpandedWeight * extraTurnTokens),
     policies,
   };
 }

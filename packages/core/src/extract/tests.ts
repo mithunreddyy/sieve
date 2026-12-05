@@ -26,6 +26,119 @@ function finish(id: string, out: string[], dropped: Array<string | false>, failu
   };
 }
 
+const normErrText = (s: string) =>
+  s
+    .trim()
+    .replace(/\b0x[0-9a-f]+\b/gi, "<h>")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f-]{27}\b/gi, "<uuid>")
+    .replace(/\d+/g, "<n>")
+    .replace(/\s+/g, " ");
+
+const ERR_MSG_LINE =
+  /^\s*(?:E\s+|error:|AssertionError|TypeError|SyntaxError|ReferenceError|RangeError|ZodError|Error:|panic:|expected:|Failure\/Error:|message:)/i;
+const FRAME_LINE =
+  /^\s*(?:at\s+|❯\s+|_*\s*\S+\.(?:py|ts|tsx|js|jsx|go|rs|rb):\d+|\S+\.(?:py|ts|tsx|js|jsx|go|rs|rb):\d+)/;
+const CODE_FRAME = /^\s*(?:>\s*)?\d+\s*\||^\s*\|\s*\^/;
+const SEP_LINE = /^\s*[-⎯_=]{4,}(?:\[\d+\/\d+\]⎯*)?\s*$/;
+
+function failureSignature(bodyLines: string[]): string | null {
+  let errLine: string | undefined;
+  let fallbackLine: string | undefined;
+  let topFrame: string | undefined;
+  for (const l of bodyLines) {
+    if (!l.trim() || SEP_LINE.test(l) || CODE_FRAME.test(l)) continue;
+    if (!errLine && ERR_MSG_LINE.test(l)) errLine = l;
+    else if (!fallbackLine && !FRAME_LINE.test(l)) fallbackLine = l;
+    if (!topFrame && FRAME_LINE.test(l)) topFrame = l;
+    if (errLine && topFrame) break;
+  }
+  const msg = errLine ?? fallbackLine;
+  if (!msg) return null;
+  const normMsg = normErrText(msg);
+  if (!normMsg) return null;
+  const normFrame = topFrame ? normErrText(topFrame) : "";
+  return normFrame ? `${normMsg} | ${normFrame}` : normMsg;
+}
+
+/**
+ * Deduplicate failure blocks that share an identical normalized error message + top frame.
+ * Keeps 1 traceback block verbatim, annotates `N× <signature>` and lists all failing test names.
+ * Unique failures (count === 1) are emitted untouched.
+ */
+function dedupeFailureBlocks(
+  ls: string[],
+  headerRe: RegExp,
+  stopRe: RegExp,
+): { out: string[]; deduped: number } {
+  interface Block {
+    start: number;
+    end: number; // exclusive
+    testName: string;
+    lines: string[];
+    sig: string | null;
+  }
+  const blocks: Block[] = [];
+  let i = 0;
+  while (i < ls.length) {
+    const m = headerRe.exec(ls[i]!);
+    if (!m) {
+      i++;
+      continue;
+    }
+    const start = i;
+    const testName = noDuration((m[1] ?? ls[i]!).trim());
+    i++;
+    while (i < ls.length && !headerRe.test(ls[i]!) && !stopRe.test(ls[i]!)) i++;
+    let end = i;
+    while (end > start + 1 && !ls[end - 1]!.trim()) end--;
+    const blockLines = ls.slice(start, end);
+    blocks.push({
+      start,
+      end,
+      testName,
+      lines: blockLines,
+      sig: failureSignature(blockLines.slice(1)),
+    });
+  }
+  if (blocks.length < 2) return { out: ls, deduped: 0 };
+
+  const groups = new Map<string, Block[]>();
+  for (const b of blocks) {
+    if (!b.sig) continue;
+    const g = groups.get(b.sig);
+    if (g) g.push(b);
+    else groups.set(b.sig, [b]);
+  }
+  const hasDup = [...groups.values()].some((g) => g.length >= 2);
+  if (!hasDup) return { out: ls, deduped: 0 };
+
+  const out: string[] = [];
+  const emittedSig = new Set<string>();
+  let cursor = 0;
+  let deduped = 0;
+  for (const b of blocks) {
+    while (cursor < b.start) out.push(ls[cursor++]!);
+    cursor = b.end;
+    const grp = b.sig ? groups.get(b.sig) : undefined;
+    if (!grp || grp.length < 2) {
+      out.push(...b.lines);
+      continue;
+    }
+    if (!emittedSig.has(b.sig!)) {
+      emittedSig.add(b.sig!);
+      out.push(`${grp.length}× ${b.sig}`);
+      out.push(`failing tests (${grp.length}): ${grp.map((x) => x.testName).join(", ")}`);
+      out.push(...b.lines);
+    } else {
+      deduped++;
+      // Skip trailing blank/separator lines belonging to the omitted duplicate block.
+      while (cursor < ls.length && (!ls[cursor]!.trim() || SEP_LINE.test(ls[cursor]!))) cursor++;
+    }
+  }
+  while (cursor < ls.length) out.push(ls[cursor++]!);
+  return { out, deduped };
+}
+
 /** Unique matches of `re` (group 1, trimmed) across the output, in order. Used for rerun keys. */
 function keysBy(re: RegExp, clean: (s: string) => string = (s) => s.trim()) {
   return ({ text }: { text: string }) => {
@@ -65,13 +178,17 @@ export const vitest: Extractor = {
     );
     const fr = collapseLibraryFrames(skipped.out);
     const failed = ls.some((l) => /^\s*FAIL\s/.test(l) || /^\s*×\s/.test(l));
+    const dd = failed
+      ? dedupeFailureBlocks(fr.out, /^\s*FAIL\s+(.+)$/, /^\s*Test Files\s+/)
+      : { out: fr.out, deduped: 0 };
     return finish(
       "vitest",
-      fr.out,
+      dd.out,
       [
         f.n > 0 && (files === f.n ? plural(f.n, "passing test file") : plural(f.n, "passing test")),
         skipped.n > 0 && plural(skipped.n, "skipped test"),
         fr.frames > 0 && plural(fr.frames, "library frame"),
+        dd.deduped > 0 && plural(dd.deduped, "duplicate failure traceback"),
       ],
       failed,
     );
@@ -126,14 +243,18 @@ export const jest: Extractor = {
         `PASS ${plural(passSuites, "suite")}${passTests ? ` (${plural(passTests, "passing test")} listed)` : ""}`,
       );
     const fr = collapseLibraryFrames(out);
+    const dd = sawFailure
+      ? dedupeFailureBlocks(fr.out, /^\s+● (?!Console)(.+)$/, /^Test Suites:/)
+      : { out: fr.out, deduped: 0 };
     return finish(
       "jest",
-      fr.out,
+      dd.out,
       [
         passSuites > 0 && plural(passSuites, "passing suite"),
         passTests > 0 && plural(passTests, "passing test line"),
         summaryLines > 0 && `the repeated failure summary (${plural(summaryLines, "line")})`,
         fr.frames > 0 && plural(fr.frames, "library frame"),
+        dd.deduped > 0 && plural(dd.deduped, "duplicate failure traceback"),
       ],
       sawFailure,
     );
@@ -289,16 +410,21 @@ export const pytest: Extractor = {
       const at = out.findIndex((l) => /^collected \d+ items?/.test(l));
       out.splice(at === -1 ? 0 : at + 1, 0, "", `${plural(verbose, "test")} PASSED/SKIPPED (lines omitted)`);
     }
+    const failed = /^(FAILED|ERROR) /m.test(text) || /^=+ (FAILURES|ERRORS) =+$/m.test(text);
+    const dd = failed
+      ? dedupeFailureBlocks(out, /^_{3,}\s+(.+?)\s+_{3,}$/, /^=+ .* =+$/)
+      : { out, deduped: 0 };
     return finish(
       "pytest",
-      out,
+      dd.out,
       [
         progressLines > 0 && plural(progressLines, "all-passing progress line"),
         verbose > 0 && plural(verbose, "passing test line"),
         libLines > 0 && `${plural(libLines, "line")} of library source`,
         frames > 0 && plural(frames, "library frame"),
+        dd.deduped > 0 && plural(dd.deduped, "duplicate failure traceback"),
       ],
-      /^(FAILED|ERROR) /m.test(text) || /^=+ (FAILURES|ERRORS) =+$/m.test(text),
+      failed,
     );
   },
 };
@@ -334,16 +460,21 @@ export const goTest: Extractor = {
     );
     ls = ok.out.filter((l) => l !== "PASS");
     const fr = collapseLibraryFrames(ls);
+    const failed = /^\s*--- FAIL|^FAIL\b|^panic:/m.test(text);
+    const dd = failed
+      ? dedupeFailureBlocks(fr.out, /^\s*--- FAIL:\s+(\S+)/, /^(?:FAIL|ok)\b/)
+      : { out: fr.out, deduped: 0 };
     return finish(
       "go-test",
-      fr.out,
+      dd.out,
       [
         run.n > 0 && plural(run.n, "RUN line"),
         pass.n > 0 && plural(pass.n, "passing test"),
         ok.n > 0 && plural(ok.n, "passing package"),
         fr.frames > 0 && plural(fr.frames, "runtime frame"),
+        dd.deduped > 0 && plural(dd.deduped, "duplicate failure traceback"),
       ],
-      /^\s*--- FAIL|^FAIL\b|^panic:/m.test(text),
+      failed,
     );
   },
 };
@@ -375,16 +506,21 @@ export const cargoTest: Extractor = {
       (n) => `   ${plural(n, "crate")} compiled`,
     );
     const fr = collapseLibraryFrames(comp.out);
+    const failed = /\.\.\. FAILED$/m.test(text);
+    const dd = failed
+      ? dedupeFailureBlocks(fr.out, /^---- (\S+) stdout ----$/, /^(?:failures:|test result:)/)
+      : { out: fr.out, deduped: 0 };
     return finish(
       "cargo-test",
-      fr.out,
+      dd.out,
       [
         ok.n > 0 && plural(ok.n, "passing test"),
         ign.n > 0 && plural(ign.n, "ignored test"),
         comp.n > 0 && plural(comp.n, "Compiling line"),
         fr.frames > 0 && plural(fr.frames, "library frame"),
+        dd.deduped > 0 && plural(dd.deduped, "duplicate failure traceback"),
       ],
-      /\.\.\. FAILED$/m.test(text),
+      failed,
     );
   },
 };
@@ -406,14 +542,19 @@ export const rspec: Extractor = {
       return l;
     });
     const fr = collapseLibraryFrames(out);
+    const failed = /^\s+\d+\) /m.test(text);
+    const dd = failed
+      ? dedupeFailureBlocks(fr.out, /^\s+\d+\)\s+(.+)$/, /^Finished in /)
+      : { out: fr.out, deduped: 0 };
     return finish(
       "rspec",
-      fr.out,
+      dd.out,
       [
         progress > 0 && `${plural(progress, "progress character")}`,
         fr.frames > 0 && plural(fr.frames, "gem frame"),
+        dd.deduped > 0 && plural(dd.deduped, "duplicate failure traceback"),
       ],
-      /^\s+\d+\) /m.test(text),
+      failed,
     );
   },
 };
@@ -440,15 +581,20 @@ export const playwright: Extractor = {
       (n) => `  - ${plural(n, "skipped test")}`,
     );
     const fr = collapseLibraryFrames(s.out);
+    const failed = /^\s+✘\s/m.test(text);
+    const dd = failed
+      ? dedupeFailureBlocks(fr.out, /^\s+\d+\)\s+(.+)$/, /^\s*\d+\s+(?:failed|flaky|passed)/)
+      : { out: fr.out, deduped: 0 };
     return finish(
       "playwright",
-      fr.out,
+      dd.out,
       [
         p.n > 0 && plural(p.n, "passing test"),
         s.n > 0 && plural(s.n, "skipped test"),
         fr.frames > 0 && plural(fr.frames, "library frame"),
+        dd.deduped > 0 && plural(dd.deduped, "duplicate failure traceback"),
       ],
-      /^\s+✘\s/m.test(text),
+      failed,
     );
   },
 };
@@ -516,12 +662,15 @@ export const junit: Extractor = {
         );
     }
     if (!out.length) return null;
+    const dd =
+      failed > 1 ? dedupeFailureBlocks(out, /^(?:FAILURE|ERROR) (.+)$/, /(?!)/) : { out, deduped: 0 };
     return finish(
       "junit",
-      out,
+      dd.out,
       [
         passed > 0 && plural(passed, "passing testcase"),
         skipped > 0 && plural(skipped, "skipped testcase"),
+        dd.deduped > 0 && plural(dd.deduped, "duplicate failure traceback"),
         "XML markup",
       ],
       failed > 0,

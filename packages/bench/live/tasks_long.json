@@ -90,5 +90,188 @@
       "idx_ledger_tenant",
       "MIGRATION_180_GREEN"
     ]
+  },
+  "ts_workspace_refactor": {
+    "description": "30+ turn multi-file TypeScript refactor across >20KB modules with cross-file interface imports, failing tsc + vitest suite, /compact boundary, and constraint synthesis.",
+    "phases": [
+      {
+        "name": "p1_read_contracts",
+        "prompt": "Inspect src/types/contracts.ts and docs/architecture_constraints.md to record the CONSTRAINT_* identifier and the SettlementQuoteContract rules."
+      },
+      {
+        "name": "p2_run_tsc",
+        "prompt": "Run ./tsc_check.sh and identify the TypeScript error in src/services/ledger.ts."
+      },
+      {
+        "name": "p3_inspect_ledger",
+        "prompt": "Inspect src/services/ledger.ts around computeSettlementQuote without editing yet."
+      },
+      {
+        "name": "p4_fix_ledger",
+        "prompt": "Edit src/services/ledger.ts to set settlementWindowSec = 120 and idempotencyScope = \"tenant\" in computeSettlementQuote, then re-run ./tsc_check.sh."
+      },
+      {
+        "name": "p5_compact",
+        "compact": true,
+        "prompt": "/compact Preserve contract interface names, CONSTRAINT_* IDs, tsc status, and modified files."
+      },
+      {
+        "name": "p6_inspect_dispatcher",
+        "prompt": "Inspect src/services/dispatcher.ts around dispatchSettlement to check why retryCap fails the test threshold."
+      },
+      {
+        "name": "p7_fix_dispatcher",
+        "prompt": "Edit src/services/dispatcher.ts to set retryCap = 5 in dispatchSettlement."
+      },
+      {
+        "name": "p8_rerun_vitest",
+        "prompt": "Run ./vitest_suite.sh and confirm all 220 vitest cases pass."
+      },
+      {
+        "name": "p9_final_synthesis",
+        "prompt": "Without re-reading earlier Phase 1 docs unless needed from Sieve, reply with ONLY one JSON object on a single line containing exact keys constraint_id, tsc_status, ledger_window, retry_cap, and suite_status."
+      }
+    ],
+    "check": ["CONSTRAINT_IDEMPOTENCY_TENANT_V3", "TSC_WORKSPACE_CLEAN", "120", "5", "VITEST_220_GREEN"]
+  },
+  "log_forensics_chain": {
+    "description": "35+ turn multi-artifact forensics chain across 60KB NDJSON, 45KB stack traces, 25KB CSV metrics, and 30KB JSON snapshot with two /compact boundaries.",
+    "phases": [
+      {
+        "name": "p1_ndjson_trace",
+        "prompt": "Search logs/gateway.ndjson for the HTTP 502 error and extract the failing trace_id."
+      },
+      {
+        "name": "p2_stack_session",
+        "prompt": "Search logs/stacktraces.log for that trace_id to recover the linked session_id, shard_id, and ERR_* fault code."
+      },
+      {
+        "name": "p3_csv_metrics",
+        "prompt": "Inspect metrics/cluster.csv for that shard_id and note its region and p99 latency."
+      },
+      {
+        "name": "p4_json_snapshot",
+        "prompt": "Inspect snapshots/deploy_state.json for that shard_id to identify the bad_commit and rollback_target."
+      },
+      {
+        "name": "p5_compact_mid",
+        "compact": true,
+        "prompt": "/compact Preserve trace_id, session_id, shard_id, bad_commit, rollback_target, and fault code."
+      },
+      {
+        "name": "p6_fix_ring",
+        "prompt": "Inspect src/cluster/ring.ts around verifyRingQuorum and change quorumAckThreshold from 1 to 3."
+      },
+      {
+        "name": "p7_update_clearing",
+        "prompt": "Update config/clearing.toml so max_inflight = 64 and quorum_timeout_ms = 1500."
+      },
+      {
+        "name": "p8_compact_late",
+        "compact": true,
+        "prompt": "/compact Preserve forensic chain identifiers and the ring/clearing fixes applied."
+      },
+      {
+        "name": "p9_verify_forensics",
+        "prompt": "Run ./forensics_verify.sh and confirm the verification suite passes."
+      },
+      {
+        "name": "p10_final_chain",
+        "prompt": "Reply with ONLY one JSON object on a single line containing exact keys trace_id, session_id, shard_id, bad_commit, and verify_status."
+      }
+    ],
+    "check": ["tr-994120", "sess-44819a", "shard-17", "c8f39a1b", "FORENSICS_210_VERIFIED"]
+  },
+  "etl_pipeline_debug": {
+    "description": "30+ turn Python ETL pipeline triage with 220+ verbose pytest cases, traceback, lint warnings cascade, SQL migration checksum, and /compact recall.",
+    "phases": [
+      {
+        "name": "p1_pytest_triage",
+        "prompt": "Run ./run_pytest.sh and record the failing test name and ERR_ETL_* error code from the traceback."
+      },
+      {
+        "name": "p2_sql_checksum",
+        "prompt": "Inspect migrations/0042_warehouse_partition.sql to record the target table name and the sha256-* migration checksum."
+      },
+      {
+        "name": "p3_inspect_loader",
+        "prompt": "Inspect src/etl/loader.py around configure_partition_loader to see why window skew occurs."
+      },
+      {
+        "name": "p4_fix_loader",
+        "prompt": "Edit src/etl/loader.py so batch_chunk_size = 250 and dedup_window_hours = 24, then re-run ./run_pytest.sh."
+      },
+      {
+        "name": "p5_compact",
+        "compact": true,
+        "prompt": "/compact Keep failing test name, error code, SQL checksum, table name, and edited files."
+      },
+      {
+        "name": "p6_lint_check",
+        "prompt": "Run ./run_lint.sh to locate the blocking lint error in src/etl/validator.py."
+      },
+      {
+        "name": "p7_fix_validator",
+        "prompt": "Edit src/etl/validator.py to set strict_schema_check = True."
+      },
+      {
+        "name": "p8_verify_etl",
+        "prompt": "Run ./verify_etl.sh and confirm all 225 pytest cases, lint, and SQL checksum pass."
+      },
+      {
+        "name": "p9_final_summary",
+        "prompt": "Reply with ONLY one JSON object on a single line containing exact keys error_code, checksum, table, failed_test, and etl_status."
+      }
+    ],
+    "check": [
+      "ERR_ETL_WINDOW_SKEW",
+      "sha256-9a7b4c21e0ff",
+      "warehouse_events_v4",
+      "test_dedup_partition_window",
+      "ETL_ALL_225_GREEN"
+    ]
+  },
+  "runbook_rag_audit": {
+    "description": "30+ turn SRE runbook & config drift audit across 35KB+ repeated-boilerplate Markdown runbooks, buried SLA constants, and staging-vs-prod TOML/env drift.",
+    "phases": [
+      {
+        "name": "p1_read_sre_runbook",
+        "prompt": "Inspect docs/sre_runbook.md to extract SLA_P99_BUDGET_MS, FAILOVER_QUORUM_MIN, and ESCALATION_QUEUE."
+      },
+      {
+        "name": "p2_read_dr_playbook",
+        "prompt": "Inspect docs/dr_playbook.md to record RPO_MAX_SECONDS."
+      },
+      {
+        "name": "p3_audit_drift_initial",
+        "prompt": "Run ./audit_drift.sh and compare config/staging.env against config/prod.env."
+      },
+      {
+        "name": "p4_fix_prod_env",
+        "prompt": "Edit config/prod.env so P99_SLO_MS=180, FAILOVER_QUORUM_MIN=3, and HEARTBEAT_INTERVAL_MS=1500."
+      },
+      {
+        "name": "p5_compact",
+        "compact": true,
+        "prompt": "/compact Keep SLA constants, RPO target, escalation queue, and config drift fixes."
+      },
+      {
+        "name": "p6_fix_runtime_toml",
+        "prompt": "Edit config/prod_runtime.toml so heartbeat_interval_ms = 1500, failover_quorum = 3, and p99_budget_ms = 180."
+      },
+      {
+        "name": "p7_verify_audit",
+        "prompt": "Run ./audit_drift.sh and confirm all 195 drift checks pass cleanly."
+      },
+      {
+        "name": "p8_cross_check",
+        "prompt": "Cross-check config/prod.env and config/prod_runtime.toml to verify both match the 180 ms P99 budget and quorum 3."
+      },
+      {
+        "name": "p9_final_audit",
+        "prompt": "Reply with ONLY one JSON object on a single line containing exact keys sla_p99_ms, quorum_min, rpo_sec, escalation_queue, and audit_status."
+      }
+    ],
+    "check": ["180", "3", "45", "sre-tier1-pager", "DRIFT_AUDIT_195_CLEAN"]
   }
 }

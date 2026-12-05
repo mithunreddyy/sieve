@@ -80,6 +80,8 @@ export interface RecallHit {
   stale: boolean;
   /** How many of the prompt's strong terms this item matched. */
   matched: number;
+  /** One of the matched terms is a file name (a strong signal on its own). */
+  matchedFile: boolean;
 }
 
 export interface RecallOptions {
@@ -116,8 +118,16 @@ function matchIds(db: Database, table: "chunks_fts" | "chunks_tri", match: strin
  */
 export function recallSearch(db: Database, t: RecallTerms, o: RecallOptions): RecallHit[] {
   const lists: number[][] = [];
-  for (const term of [...t.files, ...t.idents]) {
-    if (term.length >= 3) lists.push(matchIds(db, "chunks_tri", quote(term)));
+  const isFile: boolean[] = []; // per entry of lists: was its term a file name?
+  for (const [terms, file] of [
+    [t.files, true],
+    [t.idents, false],
+  ] as const) {
+    for (const term of terms) {
+      if (term.length < 3) continue;
+      lists.push(matchIds(db, "chunks_tri", quote(term)));
+      isFile.push(file);
+    }
   }
   for (const words of t.phrases) lists.push(matchIds(db, "chunks_fts", words.map(quote).join(" ")));
   const perChunk = new Map<number, Set<number>>();
@@ -157,6 +167,7 @@ export function recallSearch(db: Database, t: RecallTerms, o: RecallOptions): Re
     if (cur) {
       for (const x of terms) cur.terms.add(x);
       cur.matched = cur.terms.size;
+      cur.matchedFile ||= [...terms].some((x) => isFile[x] === true);
       continue;
     }
     best.set(r.archiveId, {
@@ -168,6 +179,7 @@ export function recallSearch(db: Database, t: RecallTerms, o: RecallOptions): Re
       seenAt: r.seenAt,
       stale: false,
       matched: terms.size,
+      matchedFile: [...terms].some((x) => isFile[x] === true),
       terms: new Set(terms),
     });
   }

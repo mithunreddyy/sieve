@@ -31,28 +31,64 @@ const STOP = new Set(
   ),
 );
 
+export interface MatchOptions {
+  /** Context pressure in [0, 1] to shrink note byte and hit budgets smoothly. */
+  pressure?: number;
+  maxBytes?: number;
+  maxHits?: number;
+}
+
+const PRIORITY_TOKEN = /[\d_/]|[\p{Ll}\p{N}]\p{Lu}|[\p{L}\p{N}]\.[\p{L}\p{N}]/u;
+
 /**
  * The prompt's words, split like the lines are (PAYMENTS_SERVICE_PORT has the words a question uses;
- * "users" meets "user"), without stopwords, at most 24.
+ * "users" meets "user"), without stopwords, prioritizing identifiers, numbers, and paths, at most 24.
  */
 function promptTerms(prompt: string): string[] {
-  const out: string[] = [];
-  for (const w of lineTerms(cleanPrompt(prompt), true)) {
-    if (STOP.has(w)) continue;
-    if (w.length < 3 && !/^\d+$/.test(w)) continue;
-    if (!out.includes(w)) out.push(w);
-    if (out.length >= 24) break;
+  const cleaned = cleanPrompt(prompt);
+  const priority: string[] = [];
+  const regular: string[] = [];
+  for (const raw of cleaned.split(/[^\p{L}\p{N}_./-]+/u)) {
+    if (!raw) continue;
+    const isPriority = PRIORITY_TOKEN.test(raw);
+    for (const w of lineTerms(raw, true)) {
+      if (STOP.has(w)) continue;
+      if (w.length < 3 && !/^\d+$/.test(w)) continue;
+      if (isPriority) {
+        if (!priority.includes(w)) priority.push(w);
+      } else if (!regular.includes(w)) {
+        regular.push(w);
+      }
+    }
   }
-  return out;
+  const out = [...priority];
+  for (const w of regular) {
+    if (out.length >= 24) break;
+    if (!out.includes(w)) out.push(w);
+  }
+  return out.slice(0, 24);
 }
 
 /** `id`: the archive id of the whole output, named in the note so it can be checked without re-running. */
-export function matchingLines(text: string, prompt: string, receipt: string, id?: string): string | null {
+export function matchingLines(
+  text: string,
+  prompt: string,
+  receipt: string,
+  id?: string,
+  opts?: MatchOptions,
+): string | null {
   const terms = promptTerms(prompt);
   if (!terms.length) return null;
   const lines = text.split("\n");
   const n = lines.length;
   if (n < MIN_LINES) return null;
+
+  const p =
+    opts?.pressure !== undefined && Number.isFinite(opts.pressure)
+      ? Math.min(1, Math.max(0, opts.pressure))
+      : 0;
+  const maxBytes = opts?.maxBytes ?? Math.max(320, Math.round(MAX_BYTES * (1 - 0.5 * p)));
+  const maxHits = opts?.maxHits ?? (p >= 0.7 ? 2 : MAX_HITS);
 
   // BM25 over the lines (rank.ts); terms in more than RARE of the lines say nothing about which is wanted.
   // Best first, equal scores in reading order (ADR 0031).
@@ -63,9 +99,15 @@ export function matchingLines(text: string, prompt: string, receipt: string, id?
 
   const shown = (l: string) => l.trim().length > 0 && receipt.includes(l.trim());
   const picked = new Set<number>();
-  for (const { i } of scored.slice(0, MAX_HITS))
+  let hitsAdded = 0;
+  for (const { i } of scored) {
+    if (hitsAdded >= maxHits) break;
+    // Skip hit line `i` completely if the receipt already shows it, before adding neighbour context.
+    if (shown(lines[i]!)) continue;
+    hitsAdded++;
     for (let j = Math.max(0, i - CONTEXT); j <= Math.min(n - 1, i + CONTEXT); j++)
       if (!shown(lines[j]!)) picked.add(j);
+  }
   if (!picked.size) return null;
 
   // An agent that is told only "lines that match" re-runs the command to check them (seen live, every
@@ -78,7 +120,7 @@ export function matchingLines(text: string, prompt: string, receipt: string, id?
     const l = lines[j]!;
     const body = l.length > MAX_LINE ? `${l.slice(0, MAX_LINE)}…` : l;
     const line = `${j !== last + 1 && last >= 0 ? "  …\n" : ""}${String(j + 1).padStart(6)}│ ${body}`;
-    if (used + byteLength(line) + 1 > MAX_BYTES) break;
+    if (used + byteLength(line) + 1 > maxBytes) break;
     out.push(line);
     used += byteLength(line) + 1;
     last = j;

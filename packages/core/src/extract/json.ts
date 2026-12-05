@@ -124,28 +124,62 @@ export const json: Extractor = {
     let items = 0;
     let arrays = 0;
     let strings = 0;
+    const cutStr = (v: unknown) =>
+      typeof v === "string" && v.length > MAX_STRING
+        ? `${v.slice(0, MAX_STRING)}… (+${v.length - MAX_STRING} chars)`
+        : v;
     const main = mainArray(value);
-    const rootUniform = Array.isArray(value) ? flatSchema(value) : null;
-    if (Array.isArray(value) && rootUniform && value.length <= MAX_LOSSLESS_ROWS) {
-      const tab = encodeTabular(value, rootUniform, (v) =>
-        typeof v === "string" && v.length > MAX_STRING
-          ? `${v.slice(0, MAX_STRING)}… (+${v.length - MAX_STRING} chars)`
-          : v,
-      );
+    const mainUniform = main ? flatSchema(main) : null;
+    const isRootMain = Array.isArray(value) && main === value;
+    if (main && mainUniform && main.length <= MAX_LOSSLESS_ROWS) {
+      const tab = encodeTabular(main, mainUniform, cutStr);
       const prettyLen = byteLength(JSON.stringify(value, null, 1));
-      if (byteLength(tab) <= budget && byteLength(tab) <= prettyLen * 0.7) {
-        return {
-          extractor: "json",
-          body: `${tab}\nshape: ${shape(value)}`,
-          dropped: ["indentation", "repeated object keys (lossless tabular encoding)"],
-          keptVerbatim: false,
+      const sketch = `shape: ${shape(value)}`;
+      if (isRootMain) {
+        const body = `${tab}\n${sketch}`;
+        if (byteLength(tab) <= budget && byteLength(tab) <= prettyLen * 0.7) {
+          return {
+            extractor: "json",
+            body,
+            dropped: ["indentation", "repeated object keys (lossless tabular encoding)"],
+            keptVerbatim: false,
+          };
+        }
+      } else {
+        const reduceOuter = (v: unknown): unknown => {
+          if (v === main) return `[${main.length} rows in schema below]`;
+          if (Array.isArray(v)) {
+            if (v.length <= MAX_ITEMS) return v.map(reduceOuter);
+            return [
+              ...v.slice(0, KEEP_HEAD).map(reduceOuter),
+              `… ${v.length - KEEP_HEAD - 1} more …`,
+              reduceOuter(v[v.length - 1]),
+            ];
+          }
+          if (v && typeof v === "object")
+            return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, reduceOuter(x)]));
+          return cutStr(v);
         };
+        const outerStr = JSON.stringify(reduceOuter(value), null, 1);
+        const body = `${outerStr}\n${tab}\n${sketch}`;
+        if (byteLength(body) <= budget && byteLength(body) <= prettyLen * 0.7) {
+          return {
+            extractor: "json",
+            body,
+            dropped: ["indentation", "repeated object keys (lossless tabular encoding)"],
+            keptVerbatim: false,
+          };
+        }
       }
     }
     let crushed: ReturnType<typeof crushArray> | null = null;
     const reduce = (v: unknown): unknown => {
       if (Array.isArray(v)) {
-        if (v === main && crushed) return renderCrushed(crushed, v.length);
+        if (v === main && crushed) {
+          return mainUniform
+            ? `[${main.length} rows; kept ${crushed.kept.length} in schema below]`
+            : renderCrushed(crushed, v.length);
+        }
         if (v.length <= MAX_ITEMS) return v.map(reduce);
         arrays++;
         items += v.length - KEEP_HEAD - 1;
@@ -176,18 +210,20 @@ export const json: Extractor = {
       crushed = crushArray(main, { anchors, budget: Math.max(512, budget - 256), reduce });
     }
     const reduced = reduce(value);
-    const doc =
-      crushed && rootUniform
+    const tabDoc =
+      crushed && mainUniform
         ? encodeTabular(
             crushed.kept.map((k) => k.value),
-            rootUniform,
-            (v) =>
-              typeof v === "string" && v.length > MAX_STRING
-                ? `${v.slice(0, MAX_STRING)}… (+${v.length - MAX_STRING} chars)`
-                : v,
+            mainUniform,
+            cutStr,
             crushed.kept.map((k) => k.index),
           )
-        : JSON.stringify(reduced, null, 1);
+        : null;
+    const doc = tabDoc
+      ? isRootMain
+        ? tabDoc
+        : `${JSON.stringify(reduced, null, 1)}\n${tabDoc}`
+      : JSON.stringify(reduced, null, 1);
     const sketch = `shape: ${shape(value)}`;
     // With a crushed array the kept items come first and the shape last: an over-budget body is cut
     // from the end, and the items are what the task needs (ADR 0022's JSON loss).

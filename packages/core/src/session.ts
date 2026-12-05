@@ -247,10 +247,20 @@ export class SessionLog {
   /** Build the state block from the log and store it. Returns the body ("" when there is nothing). */
   buildState(sessionId: string, worktree: string, at: number): { body: string; uptoSeq: number } {
     const cleared = this.clearedSeq(sessionId);
+    const epRow = this.db.query("SELECT epoch FROM sessions WHERE id = ?").get(sessionId) as {
+      epoch: number;
+    } | null;
     const rows = this.rows(sessionId, cleared);
     const uptoSeq = rows.length ? rows[rows.length - 1]!.seq : 0;
     const goal = this.firstRequest(sessionId, cleared);
-    const body = buildStateBlock({ uptoSeq, goal, rows, decisions: this.decisions(worktree, 8), sessionId });
+    const body = buildStateBlock({
+      uptoSeq,
+      goal,
+      rows,
+      decisions: this.decisions(worktree, 8),
+      sessionId,
+      epoch: epRow?.epoch ?? 0,
+    });
     this.db.run(
       `INSERT INTO state_blocks (session_id, upto_seq, body, built_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(session_id) DO UPDATE SET upto_seq = excluded.upto_seq, body = excluded.body, built_at = excluded.built_at`,
@@ -307,6 +317,10 @@ export interface StateInput {
   decisions: DecisionRow[];
   /** Only used to tell this session's decisions from earlier ones. */
   sessionId: string;
+  /** Current compaction epoch (0 before any compaction); expands state budget on compactions. */
+  epoch?: number;
+  /** Active symbols touched in the session, included when state budget permits. */
+  activeSymbols?: Array<{ path: string; symbols: string[] }>;
 }
 
 const resume = (seq: number) => `sieve_resume {"seq":${seq}}`;
@@ -429,16 +443,48 @@ export function buildStateBlock(s: StateInput): string {
     ]);
   if (terms.length) sections.push({ lines: [listLine("search terms (sieve_search): ", terms)] });
 
-  const errIds = new Set(errors.map((e) => e.detailId).filter((x): x is string => !!x));
-  const seenArchive = new Set<string>();
-  const evidence: string[] = [];
-  for (let i = s.rows.length - 1; i >= 0 && evidence.length < 4; i--) {
-    const r = s.rows[i]!;
-    if ((r.kind !== "command" && r.kind !== "index") || !r.detailId) continue;
-    if (errIds.has(r.detailId) || seenArchive.has(r.detailId)) continue;
-    seenArchive.add(r.detailId);
-    evidence.push(rowLine(`- #${r.seq} ${r.summary} -> `, r.detailId, r.seq, "an archived output"));
+  if (s.activeSymbols?.length) {
+    const symLines = s.activeSymbols
+      .filter((x) => x.symbols.length > 0)
+      .slice(0, 6)
+      .map((x) => listLine(`- ${x.path}: `, x.symbols));
+    if (symLines.length) {
+      sections.push({
+        header: "active symbols:",
+        lines: symLines,
+      });
+    }
   }
+
+  const epoch = Math.max(0, Math.floor(s.epoch ?? 0));
+  const stateBudget =
+    epoch > 0 ? Math.min(3584, STATE_BLOCK_BYTES + 512 * Math.min(epoch, 3)) : STATE_BLOCK_BYTES;
+
+  const errIds = new Set(errors.map((e) => e.detailId).filter((x): x is string => !!x));
+  const goalTerms = new Set<string>([
+    ...(s.goal ? intentTerms(s.goal.summary, true) : []),
+    ...(last ? intentTerms(last.summary, true) : []),
+  ]);
+  const evidenceByArchive = new Map<string, { row: LogRow; score: number }>();
+  for (let i = 0; i < s.rows.length; i++) {
+    const r = s.rows[i]!;
+    if ((r.kind !== "command" && r.kind !== "index" && r.kind !== "error") || !r.detailId) continue;
+    if (errIds.has(r.detailId)) continue;
+    const isErr = r.kind === "error" || isErrorLine(r.summary);
+    let matches = 0;
+    if (goalTerms.size > 0) {
+      const low = r.summary.toLowerCase();
+      for (const t of goalTerms) if (low.includes(t)) matches++;
+    }
+    const score = (isErr ? 1000 : 0) + matches * 100 + i / Math.max(1, s.rows.length);
+    const prev = evidenceByArchive.get(r.detailId);
+    if (!prev || score > prev.score) evidenceByArchive.set(r.detailId, { row: r, score });
+  }
+  const maxEvidence = epoch > 0 ? Math.min(8, 4 + epoch * 2) : 4;
+  const evidence = [...evidenceByArchive.values()]
+    .sort((a, b) => b.score - a.score || b.row.seq - a.row.seq)
+    .slice(0, maxEvidence)
+    .map(({ row: r }) => rowLine(`- #${r.seq} ${r.summary} -> `, r.detailId!, r.seq, "an archived output"));
   if (evidence.length)
     sections.push({
       header: "archived evidence (expand via sieve_get or search via sieve_search):",
@@ -454,7 +500,7 @@ export function buildStateBlock(s: StateInput): string {
     let headerDone = !sec.header;
     for (const line of sec.lines) {
       const need = byteLength(line) + 1 + (headerDone ? 0 : byteLength(sec.header!) + 1);
-      if (used + need > STATE_BLOCK_BYTES - reserve) {
+      if (used + need > stateBudget - reserve) {
         dropped++;
         continue;
       }

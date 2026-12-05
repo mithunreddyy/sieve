@@ -135,6 +135,7 @@ export function expectedCommandTokens(stat: {
 }
 
 const TTL_MS = 10 * 60_000;
+const TRIVIAL_READ_CMDS = new Set(["cat", "head", "tail"]);
 
 /**
  * The reason to give for declining this call, or null to let it through. A repeat of a call that
@@ -148,6 +149,7 @@ export function steerBefore(
   command: string,
   cwd: string,
   now = Date.now(),
+  opts?: { replace?: "all" | "mcp-only" | "none" },
 ): string | null {
   if (!ctx.config.steering.enabled) return null;
   const s = steerable(command, cwd);
@@ -161,9 +163,13 @@ export function steerBefore(
   const stat = store.commandStat(worktree, s.family);
   if (!stat) return null;
   const est = expectedCommandTokens(stat);
+  if (opts?.replace === "all" && TRIVIAL_READ_CMDS.has(s.family) && est < 2 * EXTRA_CALL_TOKENS) {
+    return null;
+  }
   const exp = store.expansionStats();
   const risk = exp.folds >= 8 && exp.wilsonUpper95 >= 0.4 ? 1.35 : 1;
-  if (!shouldSteer(est, risk)) return null;
+  const replaceScale = opts?.replace === "all" ? 1.5 : 1;
+  if (!shouldSteer(est, risk * replaceScale)) return null;
   ctx.declines.set(key, now + TTL_MS);
   ctx.counters.steered++;
   const call = JSON.stringify({

@@ -78,6 +78,10 @@ export class DaemonContext {
    * → index. In memory only (a restart starts empty) and bounded: the oldest reader is dropped.
    */
   readonly blockIndex = new Map<string, BlockIndex>();
+  /** Per-session accumulated tokens in the current compaction epoch. */
+  readonly epochTokens = new Map<string, number>();
+  /** Per-session user prompt turns in the current compaction epoch. */
+  readonly epochTurns = new Map<string, number>();
   blocksFor(key: string): BlockIndex {
     let idx = this.blockIndex.get(key);
     if (idx) {
@@ -88,6 +92,32 @@ export class DaemonContext {
     }
     this.blockIndex.set(key, idx);
     return idx;
+  }
+  recordTurnTokens(sessionId: string, tokens: number): void {
+    if (!Number.isFinite(tokens) || tokens <= 0) return;
+    this.epochTokens.set(sessionId, (this.epochTokens.get(sessionId) ?? 0) + tokens);
+  }
+  recordPromptTurn(sessionId: string, tokens = 0): void {
+    this.epochTurns.set(sessionId, (this.epochTurns.get(sessionId) ?? 0) + 1);
+    this.recordTurnTokens(sessionId, tokens);
+  }
+  /** Normalized context pressure in [0, 1]: 0 below 16K epoch tokens, scaling smoothly toward 1. */
+  contextPressure(sessionId: string): number {
+    const tokens = this.epochTokens.get(sessionId) ?? 0;
+    if (tokens <= 16_000) return 0;
+    return Math.max(0, Math.min(1, 1 - Math.exp(-(tokens - 16_000) / 80_000)));
+  }
+  resetEpoch(sessionId: string, currentEpoch?: number): void {
+    this.epochTokens.delete(sessionId);
+    this.epochTurns.delete(sessionId);
+    if (currentEpoch !== undefined) {
+      const marker = `|${sessionId}|`;
+      for (const k of this.blockIndex.keys()) {
+        if (!k.includes(marker)) continue;
+        const ep = Number(k.slice(k.lastIndexOf("|") + 1));
+        if (Number.isFinite(ep) && ep < currentEpoch) this.blockIndex.delete(k);
+      }
+    }
   }
   /** Last user prompt per session: the intent for smart reads. */
   readonly lastPrompt = new Map<string, string>();
@@ -116,6 +146,8 @@ export class DaemonContext {
   readonly memoryDue = new Set<string>();
   /** Sessions whose state block waits for the next prompt (agents that cannot add context at session start). */
   readonly pendingState = new Set<string>();
+  /** Sessions whose spooled startup decisions note waits for the next live prompt. */
+  readonly pendingStartup = new Set<string>();
   /**
    * Sessions whose PreCompact has not been followed by SessionStart(compact) yet. On an agent that
    * always sends that start after a real compaction (Claude Code), a prompt that finds the session

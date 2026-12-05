@@ -12,7 +12,7 @@
  */
 
 export const BM25_K1 = 1.2;
-export const BM25_B = 0.75;
+export const BM25_B = 0.4;
 
 export interface Bm25Options {
   k1?: number;
@@ -63,7 +63,13 @@ export function bm25Lines(lines: string[], terms: string[], opts: Bm25Options = 
   if (!n || !terms.length) return score;
   const k1 = opts.k1 ?? BM25_K1;
   const b = opts.b ?? BM25_B;
-  const maxDf = (opts.maxDfShare ?? 1) * n;
+  const rawMaxDf = (opts.maxDfShare ?? 1) * n;
+  // For small outputs (N < 60), a strict 5% share cutoff drops terms present on just 2 lines;
+  // relax up to 15% (at least 2 lines, strictly < n when maxDfShare < 1) so small-N hits survive.
+  const maxDf =
+    opts.maxDfShare !== undefined && opts.maxDfShare < 1 && n < 60 && opts.maxDfShare <= 0.15
+      ? Math.max(1, Math.min(n - 1, Math.max(2, Math.floor(n * 0.15))))
+      : Math.max(1, rawMaxDf);
   const want = new Set(terms);
   // One pass over the text: per line, its length and the counts of the wanted terms only.
   const len = new Float64Array(n);
@@ -101,17 +107,25 @@ export function bm25Lines(lines: string[], terms: string[], opts: Bm25Options = 
     if (d > 0 && d <= Math.max(1, maxDf)) idf.set(t, Math.log(1 + (n - d + 0.5) / (d + 0.5)));
   }
   if (!idf.size) return score;
+  const queryLen = Math.max(1, want.size);
   for (let i = 0; i < n; i++) {
     const tf = tfs[i];
     if (!tf) continue;
-    const norm = k1 * (1 - b + (b * len[i]!) / avg);
+    const lenRatio = Math.min(2.5, Math.max(0.5, len[i]! / avg));
+    const norm = k1 * (1 - b + b * lenRatio);
     let s = 0;
+    let matchedDistinct = 0;
     for (const t of want) {
       const w = idf.get(t);
       const f = tf.get(t);
-      if (w !== undefined && f) s += (w * f * (k1 + 1)) / (f + norm);
+      if (w !== undefined && f) {
+        s += (w * f * (k1 + 1)) / (f + norm);
+        matchedDistinct++;
+      }
     }
-    score[i] = s;
+    if (matchedDistinct > 0) {
+      score[i] = s * (1 + 0.4 * (matchedDistinct / queryLen));
+    }
   }
   return score;
 }

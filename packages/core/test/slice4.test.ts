@@ -281,6 +281,8 @@ describe("recall search", () => {
     const hits = recallSearch(s.db, terms, { worktree: w, sessionId: "now", epochAt: 0 });
     expect(hits.map((h) => h.archiveId)).toEqual([old, weak]);
     expect(hits[0]!.matched).toBe(2);
+    // Which kind matched is kept, so a file-name match is not mistaken for a lone identifier.
+    expect(hits.map((h) => h.matchedFile)).toEqual([false, true]);
     // After compaction (a new epoch), the session's own older output can be pointed at again.
     const later = recallSearch(s.db, terms, { worktree: w, sessionId: "now", epochAt: 300 });
     expect(later.map((h) => h.archiveId)).toContain(mine);

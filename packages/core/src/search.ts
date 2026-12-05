@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { Reranker } from "./embed.ts";
+import { bm25Lines } from "./rank.ts";
 
 export interface SearchQuery {
   query: string;
@@ -277,8 +278,28 @@ export function editDistance(a: string, b: string, max: number): number {
 /**
  * The closest indexed word to a word with no matches: same first letter, within 1 edit for
  * words of up to 5 letters and 2 edits otherwise; ties go to the word in more chunks.
+ * Compound underscore/hyphen words are split and corrected per part cleanly.
  */
 export function suggest(db: Database, term: string): string | null {
+  if (/[_-]/.test(term)) {
+    const parts = term.split(/([_-])/);
+    let changed = false;
+    const fixed = parts.map((p) => {
+      if (p === "_" || p === "-" || !p) return p;
+      if (hasMatch(db, p)) return p;
+      const fix = suggestSingle(db, p);
+      if (fix) {
+        changed = true;
+        return fix;
+      }
+      return p;
+    });
+    return changed ? fixed.join("") : null;
+  }
+  return suggestSingle(db, term);
+}
+
+function suggestSingle(db: Database, term: string): string | null {
   if (term.length < 4 || /\d/.test(term)) return null;
   const max = term.length <= 5 ? 1 : 2;
   const first = term[0]!;
@@ -318,22 +339,73 @@ function parseCursor(c?: string): number {
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
-/** A window of whole lines around the first matching term, at most 800 B (2 KB for code). */
+/** Pick the highest-BM25-density contiguous window within `limit` bytes, padded with context. */
 export function snippet(body: string, terms: string[], isCode: boolean): string {
   const limit = isCode ? CODE_SNIPPET_BYTES : SNIPPET_BYTES;
   if (Buffer.byteLength(body) <= limit) return body;
   const lines = body.split("\n");
-  const lower = lines.map((l) => l.toLowerCase());
-  let at = lower.findIndex((l) => terms.some((t) => l.includes(t)));
-  if (at < 0) at = 0;
-  const pick = new Set<number>([at]);
-  let used = Buffer.byteLength(lines[at]!) + 1;
-  let lo = at - 1;
-  let hi = at + 1;
-  while (lo >= 0 || hi < lines.length) {
+  const n = lines.length;
+  const scores = Array.from(bm25Lines(lines, terms, { splitIdentifiers: true }));
+  let hasPositive = scores.some((s) => s > 0);
+  if (!hasPositive && terms.length) {
+    for (let i = 0; i < n; i++) {
+      const low = lines[i]!.toLowerCase();
+      let s = 0;
+      for (const t of terms) if (low.includes(t)) s++;
+      scores[i] = s;
+      if (s > 0) hasPositive = true;
+    }
+  }
+
+  let coreL = 0;
+  let coreR = 0;
+  if (hasPositive) {
+    const lineBytes = lines.map((l) => Buffer.byteLength(l));
+    let bestScore = -1;
+    let bestBytes = Infinity;
+    let l = 0;
+    let winScore = 0;
+    let winBytes = 0;
+    for (let r = 0; r < n; r++) {
+      winScore += scores[r]!;
+      winBytes += lineBytes[r]! + (r > l ? 1 : 0);
+      while (l < r && winBytes > limit) {
+        winScore -= scores[l]!;
+        winBytes -= lineBytes[l]! + 1;
+        l++;
+      }
+      if (winBytes <= limit && (winScore > bestScore || (winScore === bestScore && winBytes < bestBytes))) {
+        bestScore = winScore;
+        bestBytes = winBytes;
+        coreL = l;
+        coreR = r;
+      }
+    }
+    if (bestScore <= 0) {
+      let bestIdx = 0;
+      for (let i = 1; i < n; i++) if (scores[i]! > scores[bestIdx]!) bestIdx = i;
+      coreL = bestIdx;
+      coreR = bestIdx;
+    } else {
+      while (coreL < coreR && scores[coreL]! <= 0) coreL++;
+      while (coreR > coreL && scores[coreR]! <= 0) coreR--;
+    }
+  }
+
+  const pick = new Set<number>();
+  let used = 0;
+  for (let i = coreL; i <= coreR; i++) {
+    const b = Buffer.byteLength(lines[i]!) + (pick.size > 0 ? 1 : 0);
+    if (pick.size > 0 && used + b > limit) break;
+    pick.add(i);
+    used += b;
+  }
+  let lo = coreL - 1;
+  let hi = coreR + 1;
+  while (lo >= 0 || hi < n) {
     let grew = false;
     for (const i of [hi, lo]) {
-      if (i < 0 || i >= lines.length) continue;
+      if (i < 0 || i >= n) continue;
       const b = Buffer.byteLength(lines[i]!) + 1;
       if (used + b > limit) continue;
       pick.add(i);
@@ -342,7 +414,7 @@ export function snippet(body: string, terms: string[], isCode: boolean): string 
     }
     hi++;
     lo--;
-    if (!grew && (lo < 0 || hi >= lines.length)) break;
+    if (!grew && (lo < 0 || hi >= n)) break;
     if (!grew && used > limit - 40) break;
   }
   const idx = [...pick].sort((a, b) => a - b);

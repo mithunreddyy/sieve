@@ -110,11 +110,21 @@ export function replayHook(ctx: DaemonContext, agent: string, eventName: string,
   const adapter = ADAPTERS[agent];
   const ev = adapter?.toEvent(eventName, raw, Date.now());
   if (!ev || (ev.kind !== "prompt.submit" && ev.kind !== "session.start")) return false;
-  handleHook(ctx, agent, eventName, raw);
+  runHook(ctx, agent, eventName, raw, true);
   return true;
 }
 
 export function handleHook(ctx: DaemonContext, agent: string, eventName: string, raw: unknown): HookResult {
+  return runHook(ctx, agent, eventName, raw, false);
+}
+
+function runHook(
+  ctx: DaemonContext,
+  agent: string,
+  eventName: string,
+  raw: unknown,
+  replay: boolean,
+): HookResult {
   const adapter = ADAPTERS[agent];
   if (!adapter) return PASS;
   const t0 = performance.now();
@@ -132,7 +142,7 @@ export function handleHook(ctx: DaemonContext, agent: string, eventName: string,
   /** Deliver the state block now if this event can carry context, else on the next prompt. */
   const deliverState = (at: "session.start" | "compact.before") => {
     if (!ctx.config.session.state_block) return;
-    if (caps.contextAt.includes(at)) {
+    if (!replay && caps.contextAt.includes(at)) {
       ctx.pendingState.delete(sid);
       const body = bestEffort(ctx, () => stateFor(store, ref, sid));
       if (body) notes.push(body);
@@ -152,12 +162,15 @@ export function handleHook(ctx: DaemonContext, agent: string, eventName: string,
       // Without a compaction hook, a resumed session gets its state rebuilt from the log.
       if (ev.source === "resume" && !caps.events.includes("compact.before")) deliverState("session.start");
       if (ev.source === "startup" && caps.contextAt.includes("session.start")) {
-        const note = bestEffort(ctx, () => startupNote(store, ref));
-        if (note) notes.push(note);
+        if (replay) ctx.pendingStartup.add(sid);
+        else {
+          const note = bestEffort(ctx, () => startupNote(store, ref));
+          if (note) notes.push(note);
+        }
       }
       // Memory: the core block now if this event can carry it, else with the first prompt.
       ctx.memoryDue.add(sid);
-      if (caps.contextAt.includes("session.start")) {
+      if (!replay && caps.contextAt.includes("session.start")) {
         const core = bestEffort(ctx, () => coreBlock(ctx, ref));
         ctx.memoryCoreSent.add(sid);
         if (core) notes.push(core);
@@ -207,35 +220,45 @@ export function handleHook(ctx: DaemonContext, agent: string, eventName: string,
       if (intentTerms(clean).length) ctx.lastPrompt.set(sid, clean.slice(0, 2000));
       // A compaction announced but never confirmed by its SessionStart was canceled: nothing to restore.
       if (ctx.compactUnconfirmed.delete(sid)) ctx.pendingState.delete(sid);
-      if (ctx.pendingState.delete(sid) && ctx.config.session.state_block) {
-        const body = bestEffort(ctx, () => stateFor(store, ref, sid));
-        if (body) notes.push(body);
+      bestEffort(ctx, () => ctx.recordPromptTurn(sid, countTokens(ev.prompt)));
+      let recall: string | null = null;
+      if (!replay) {
+        if (ctx.pendingState.delete(sid) && ctx.config.session.state_block) {
+          const body = bestEffort(ctx, () => stateFor(store, ref, sid));
+          if (body) notes.push(body);
+        }
+        if (ctx.pendingStartup.delete(sid)) {
+          const note = bestEffort(ctx, () => startupNote(store, ref));
+          if (note) notes.push(note);
+        }
+        // Recall runs before this prompt is logged, so it cannot point at the prompt itself.
+        recall = ctx.config.session.recall
+          ? bestEffort(ctx, () => recallNotice(ctx, store, ref, reader, ev.prompt, at))
+          : null;
       }
-      // Recall runs before this prompt is logged, so it cannot point at the prompt itself.
-      const recall = ctx.config.session.recall
-        ? bestEffort(ctx, () => recallNotice(ctx, store, ref, reader, ev.prompt, at))
-        : null;
       bestEffort(ctx, () => logPrompt(ctx, store, ref, reader, ev.prompt, at));
       bestEffort(ctx, () => noteUserWords(ctx, sid, ev.prompt));
-      if (!ctx.memoryCoreSent.has(sid)) {
-        // First sight of this session (or its context was reset): the core facts, and the facts
-        // that match this first request.
-        ctx.memoryCoreSent.add(sid);
-        ctx.memoryDue.add(sid);
-        const core = bestEffort(ctx, () => coreBlock(ctx, ref));
-        if (core) notes.push(core);
+      if (!replay) {
+        if (!ctx.memoryCoreSent.has(sid)) {
+          // First sight of this session (or its context was reset): the core facts, and the facts
+          // that match this first request.
+          ctx.memoryCoreSent.add(sid);
+          ctx.memoryDue.add(sid);
+          const core = bestEffort(ctx, () => coreBlock(ctx, ref));
+          if (core) notes.push(core);
+        }
+        if (ctx.memoryDue.delete(sid)) {
+          const rel = bestEffort(ctx, () => relevantBlock(ctx, ref, sid, clean, at));
+          if (rel) notes.push(rel);
+        }
+        const skill = bestEffort(ctx, () =>
+          skillNotice(ctx, sid, clean, !(caps.contextAt as string[]).includes("prompt.submit")),
+        );
+        if (skill) notes.push(skill);
+        const stale = staleNotice(ctx, store, ref, reader);
+        if (stale) notes.push(stale);
+        if (recall) notes.push(recall);
       }
-      if (ctx.memoryDue.delete(sid)) {
-        const rel = bestEffort(ctx, () => relevantBlock(ctx, ref, sid, clean, at));
-        if (rel) notes.push(rel);
-      }
-      const skill = bestEffort(ctx, () =>
-        skillNotice(ctx, sid, clean, !(caps.contextAt as string[]).includes("prompt.submit")),
-      );
-      if (skill) notes.push(skill);
-      const stale = staleNotice(ctx, store, ref, reader);
-      if (stale) notes.push(stale);
-      if (recall) notes.push(recall);
       break;
     }
     case "tool.before": {
@@ -261,7 +284,9 @@ export function handleHook(ctx: DaemonContext, agent: string, eventName: string,
       if (!reply.decision && ev.tool.family === "shell" && caps.deny) {
         const cmd = str((ev.input as Record<string, unknown> | undefined)?.command);
         const why = cmd
-          ? bestEffort(ctx, () => steerBefore(ctx, store, ref.worktree, reader, cmd, ev.base.cwd, at))
+          ? bestEffort(ctx, () =>
+              steerBefore(ctx, store, ref.worktree, reader, cmd, ev.base.cwd, at, { replace: caps.replace }),
+            )
           : null;
         if (why) reply.decision = { action: "deny", reason: why, ruleId: "sieve.steer" };
       }
@@ -300,21 +325,24 @@ export function handleHook(ctx: DaemonContext, agent: string, eventName: string,
       ctx.pendingNotes.delete(sid);
     }
   }
-  if (notes.length) reply.context = [reply.context, ...notes].filter(Boolean).join("\n\n");
-  const stdout = adapter.render(ev, reply, raw);
+  if (notes.length && !replay) reply.context = [reply.context, ...notes].filter(Boolean).join("\n\n");
+  const stdout = replay ? "" : adapter.render(ev, reply, raw);
   // What Sieve itself puts in front of the model, recorded only when it was actually delivered, so
   // `sieve stats` can report savings net of it. Guard's own refusals are safety, not overhead: not counted.
   if (stdout)
     bestEffort(ctx, () => {
-      if (reply.context)
+      if (reply.context) {
+        const tokens = countTokens(reply.context);
         store.recordInjection({
           at,
           sessionId: sid,
           agent,
           event: ev.kind,
           kind: "context",
-          tokens: countTokens(reply.context),
+          tokens,
         });
+        ctx.recordTurnTokens(sid, tokens);
+      }
       const d = reply.decision;
       if (d?.reason && (d.ruleId === "sieve.smart-read" || d.ruleId === "sieve.steer"))
         store.recordInjection({
@@ -341,7 +369,8 @@ function bestEffort<T>(ctx: DaemonContext, f: () => T): T | null {
 }
 
 function newEpoch(ctx: DaemonContext, store: ProjectStore, reader: ReaderRef): void {
-  store.bumpEpoch(reader.sessionId);
+  const epoch = store.bumpEpoch(reader.sessionId);
+  ctx.resetEpoch(reader.sessionId, epoch);
   ctx.recalled.delete(reader.sessionId);
   // The context window is gone: the model must be told its facts again.
   forgetShown(ctx, reader.sessionId);
@@ -409,13 +438,21 @@ function matchNote(
   receipt: string,
   sid: string,
   id?: string,
+  pressure = 0,
 ): string | null {
   if (!(adapter.capabilities.contextAt as string[]).includes("tool.after")) return null;
   if (ev.base.context !== "main" || ev.tool.family === "web") return null;
   const prompt = promptFor(ctx, ev, sid);
   if (!prompt) return null;
-  const note = matchingLines(safe, prompt, receipt, id);
+  const pst = ev.output.persisted;
+  const maxBytes = pst ? Math.max(0, PREVIEW_WINDOW - byteLength(receipt) - 4) : undefined;
+  if (maxBytes !== undefined && maxBytes <= 0) return null;
+  const note = matchingLines(safe, prompt, receipt, id, {
+    pressure,
+    ...(maxBytes !== undefined ? { maxBytes } : {}),
+  });
   if (!note) return null;
+  if (pst && byteLength(receipt) + byteLength(note) > PREVIEW_WINDOW) return null;
   return byteLength(receipt) + byteLength(note) < byteLength(safe) * 0.9 ? note : null;
 }
 
@@ -484,7 +521,7 @@ function afterTool(
   const previewLine = pst ? previewNote(item.id, byteLength(ev.output.text), partialOf) : undefined;
   // What the dashboard shows and steering learns from, kept for every large output.
   const note = (kind: "fold" | "rerun" | "pass", extractor: string | null, tokensOut: number) =>
-    bestEffort(ctx, () =>
+    bestEffort(ctx, () => {
       store.recordFold({
         at,
         sessionId: reader.sessionId,
@@ -497,12 +534,12 @@ function afterTool(
         tokensOut,
         source: store.mask(sourceOf(ev), ref.worktree),
         canary: canary && kind !== "pass",
-      }),
-    );
-  if (rawCommand)
-    bestEffort(ctx, () => {
-      const s = steerable(rawCommand, ev.base.cwd);
-      if (s) store.bumpCommand(ref.worktree, s.family, item.tokens, at);
+      });
+      ctx.recordTurnTokens(reader.sessionId, tokensOut);
+      if (rawCommand) {
+        const s = steerable(rawCommand, ev.base.cwd);
+        if (s) store.bumpCommand(ref.worktree, s.family, tokensOut, at);
+      }
     });
 
   // Reruns: compare with the previous run of the same command by this reader in this epoch.
@@ -550,12 +587,14 @@ function afterTool(
     seenWhole();
     return;
   }
+  const pressure = ctx.contextPressure(reader.sessionId);
   const budgetScales = ctx.config.extract.budget_scales;
   const d = decideFold(
     {
       text: safe,
       isError: ev.output.isError,
       toolName: ev.tool.name,
+      pressure,
       ...(intent ? { intent } : {}),
       ...(command ? { command } : {}),
       ...(pattern ? { pattern } : {}),
@@ -566,17 +605,40 @@ function afterTool(
     },
     item,
   );
-  if (d.kind === "replace" && (pst || ev.output.isError || tokOut(d.text) < tokIn)) {
+  const pstOk =
+    d.kind === "replace" &&
+    byteLength(d.text) <= PREVIEW_WINDOW &&
+    (tokOut(d.text) <= tokIn ||
+      ev.output.isError ||
+      (d.extractor !== "fallback" && d.extractor !== "clean") ||
+      d.text.includes("errors and failures among them:"));
+  if (d.kind === "replace" && (pst ? pstOk : ev.output.isError || tokOut(d.text) < tokIn)) {
     reply.replaceOutput = d.text;
     // The lines that answer the user's last request, as a note next to the receipt (ADR 0023).
     const matched = bestEffort(ctx, () =>
-      matchNote(ctx, adapter, ev, safe, d.text, reader.sessionId, item.id),
+      matchNote(ctx, adapter, ev, safe, d.text, reader.sessionId, item.id, pressure),
     );
     if (matched) reply.context = matched;
     ctx.counters.folds++;
     ctx.counters.tokensIn += tokIn;
     ctx.counters.tokensOut += tokOut(d.text);
     note("fold", d.extractor, tokOut(d.text));
+    if (dedupOn && !ev.output.isError) {
+      const shown = d.text
+        .split("\n")
+        .map((l) =>
+          l.startsWith("[sieve ") ||
+          l.startsWith("extractor: ") ||
+          l === "───" ||
+          l.startsWith("… ") ||
+          l.startsWith("Full output archived") ||
+          l.startsWith("Archived: ") ||
+          l.startsWith("Do not re-run")
+            ? ""
+            : l,
+        );
+      bestEffort(ctx, () => blocks().add(item.id, shown));
+    }
     return;
   }
   if (dedupOn && !ev.output.isError) {

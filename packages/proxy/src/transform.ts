@@ -9,7 +9,7 @@
  * and the results of edit tools and of failed calls.
  */
 
-import { BlockIndex, countTokens, dedupRender } from "@sieve/core";
+import { BlockIndex, countTokens, dedupRender, ERROR_LINE, intentTerms, NAMED_ERROR } from "@sieve/core";
 
 // biome-ignore lint/suspicious/noExplicitAny: provider request bodies are open-ended JSON
 type Json = any;
@@ -336,12 +336,44 @@ function foldResults(slots: Slot[], a: Archiver, minBytes: number, st: Stats) {
 
 /**
  * KV-cache break-even test: mutating a message strictly before an active cache checkpoint forces
- * cache-write recomputation (~0.25× write surcharge + lost hit on tail tokens) vs amortized 0.1×
- * cached-read savings across `horizon` expected remaining turns.
+ * cache-write recomputation (~1.15× write-vs-read surcharge: 1.25× write minus 0.10× read) vs
+ * amortized 0.1× cached-read savings across `horizon` expected remaining turns.
  */
 export function cacheBreakEven(recomputeTokens: number, savedTokens: number, horizon = 6): boolean {
   if (recomputeTokens <= 0) return true;
-  return savedTokens * horizon * 0.1 > recomputeTokens * 0.25;
+  return savedTokens * horizon * 0.1 > recomputeTokens * 1.15;
+}
+
+/**
+ * Dynamic remaining horizon H(u) from the conversation's per-turn token growth EMA and remaining
+ * headroom before `targetTokens`. Bounded in [1, 20].
+ */
+export function remainingHorizon(body: Json, totalTokens: number, targetTokens: number): number {
+  const msgs: Json[] = Array.isArray(body?.messages)
+    ? body.messages
+    : Array.isArray(body?.contents)
+      ? body.contents
+      : [];
+  const turnTokens: number[] = [];
+  let cur = 0;
+  for (const m of msgs) {
+    const isTurnStart = m?.role === "assistant" || m?.role === "model";
+    if (isTurnStart && cur > 0) {
+      turnTokens.push(cur);
+      cur = 0;
+    }
+    cur += approxTokens(JSON.stringify(m));
+  }
+  if (cur > 0) turnTokens.push(cur);
+  if (!turnTokens.length) return 6;
+  const alpha = 0.35;
+  let ema = turnTokens[0]!;
+  for (let i = 1; i < turnTokens.length; i++) {
+    ema = alpha * turnTokens[i]! + (1 - alpha) * ema;
+  }
+  const growth = Math.max(400, ema);
+  const remaining = Math.max(0, targetTokens - totalTokens);
+  return Math.max(1, Math.min(20, remaining / growth));
 }
 
 function latestCachedMsgIndex(body: Json): number {
@@ -402,7 +434,8 @@ function compactOlderResults(
         recomputeTokens += approxTokens(JSON.stringify(msgs[i]));
       }
       const estSaved = prefixCands.reduce((n, s) => n + Math.floor(approxTokens(s.get() ?? "") * 0.55), 0);
-      if (!cacheBreakEven(recomputeTokens, estSaved)) {
+      const horizon = remainingHorizon(body, total, window * lim.archiveAt);
+      if (!cacheBreakEven(recomputeTokens, estSaved, horizon)) {
         st.cacheDeferred++;
         active = cands.filter((s) => s.msg > cachedAt);
       }
@@ -423,15 +456,28 @@ function compactOlderResults(
   }
 }
 
+const DEDUP_REF_RE = /of (s_[a-z2-7]+), shown to you earlier/g;
+
 /**
  * Cross-message block deduplication in chronological order: older results are indexed first
  * and never mutated by newer ones, so the KV-cache prefix stays byte-identical across turns.
+ * Returns per-slot reference counts so `archiveOld` does not evict referenced sources on the same turn.
  */
-function dedupHistory(slots: Slot[], a: Archiver, st: Stats) {
+function dedupHistory(slots: Slot[], a: Archiver, st: Stats): Map<Slot, number> {
   const idx = new BlockIndex();
+  const byId = new Map<string, Slot>();
+  const refCounts = new Map<Slot, number>();
+  const bumpRef = (id: string) => {
+    const src = byId.get(id);
+    if (src) refCounts.set(src, (refCounts.get(src) ?? 0) + 1);
+  };
   for (const s of slots) {
     const text = s.get();
-    if (!text || !eligible(s) || RECEIPT.test(text) || ARCHIVED.test(text)) continue;
+    if (!text) continue;
+    const existingId = RECEIPT.exec(text)?.[1];
+    if (existingId && !byId.has(existingId)) byId.set(existingId, s);
+    for (const m of text.matchAll(DEDUP_REF_RE)) bumpRef(m[1]!);
+    if (!eligible(s) || RECEIPT.test(text) || ARCHIVED.test(text)) continue;
     const ls = text.split("\n");
     if (ls.length < 8) continue;
     const runs = idx.find(ls);
@@ -441,11 +487,15 @@ function dedupHistory(slots: Slot[], a: Archiver, st: Stats) {
       if (rendered.length < text.length * 0.9 && countTokens(rendered) < countTokens(text)) {
         s.set(rendered);
         st.deduped++;
+        for (const r of runs) bumpRef(r.srcId);
         continue;
       }
     }
-    idx.add(a.archive(text), ls);
+    const id = a.archive(text);
+    byId.set(id, s);
+    idx.add(id, ls);
   }
+  return refCounts;
 }
 
 const CONTEXT_BLOCK_RE = /<(document|documents|context|file|rag|retrieved)\b[\s\S]*?<\/\1>/gi;
@@ -498,12 +548,57 @@ function detectVolatilePrefix(body: Json): number {
   return s.match(VOLATILE_RE)?.length ?? 0;
 }
 
+function extractGoalTerms(body: Json): string[] {
+  const textOf = (m: Json): string => {
+    if (typeof m?.content === "string") return m.content;
+    if (Array.isArray(m?.content))
+      return m.content
+        .filter((b: Json) => b?.type === "text" && typeof b.text === "string")
+        .map((b: Json) => b.text)
+        .join(" ");
+    if (Array.isArray(m?.parts))
+      return m.parts
+        .filter((p: Json) => typeof p?.text === "string" && !p.functionResponse)
+        .map((p: Json) => p.text)
+        .join(" ");
+    return "";
+  };
+  const msgs: Json[] = Array.isArray(body?.messages)
+    ? body.messages
+    : Array.isArray(body?.contents)
+      ? body.contents
+      : [];
+  for (const m of msgs) {
+    if (m?.role && m.role !== "user") continue;
+    const terms = intentTerms(textOf(m), true);
+    if (terms.length) return terms.slice(0, 24);
+  }
+  return [];
+}
+
+function recentArchiveRefs(body: Json, keepRecent: number): Set<string> {
+  const refs = new Set<string>();
+  const msgs: Json[] = Array.isArray(body?.messages)
+    ? body.messages
+    : Array.isArray(body?.contents)
+      ? body.contents
+      : [];
+  const start = Math.max(0, msgs.length - keepRecent);
+  for (let i = start; i < msgs.length; i++) {
+    const raw = JSON.stringify(msgs[i]) ?? "";
+    for (const m of raw.matchAll(/\b(s_[a-z2-7]+)\b/g)) refs.add(m[1]!);
+  }
+  return refs;
+}
+
 /**
- * Past the threshold, archive old results in fixed steps: the oldest `k` results (k a multiple of
- * `step`) are replaced by one-line pointers. Because k only grows as history grows, the request
- * prefix changes once per step rather than on every turn, which keeps provider caches warm.
+ * Past the threshold, archive old results in `archiveStep` chunks ordered by KeepScore salience
+ * (lowest KeepScore evicted first), protecting slots referenced by `dedupHistory` from same-turn
+ * eviction. Because KeepScore is prefix-invariant across turns, the archived prefix only grows at
+ * step boundaries behind the intermediate cache mark.
  */
 function archiveOld(
+  body: Json,
   slots: Slot[],
   total: number,
   window: number,
@@ -512,6 +607,7 @@ function archiveOld(
   st: Stats,
   forceTokens = 0,
   msgCount = Infinity,
+  refCounts?: Map<Slot, number>,
 ) {
   const target = (lim.archiveAt - 0.1) * window;
   const need = forceTokens > 0 ? forceTokens : total - target;
@@ -524,15 +620,47 @@ function archiveOld(
     // Skip sparse/low-token items where the archive marker itself (~60 tokens) would cost more.
     return approxTokens(t.replace(/\s+/g, " ").trim()) > 75;
   });
+  if (!cands.length) return;
+
+  const goalTerms = extractGoalTerms(body);
+  const recentRefs = recentArchiveRefs(body, lim.keepRecentMessages);
+  const scoreOf = (s: Slot): number => {
+    const t = s.get() ?? "";
+    const recency = 1 - Math.exp(-s.msg / 40);
+    const hasError = ERROR_LINE.test(t) || NAMED_ERROR.test(t) ? 1 : 0;
+    let goalOverlap = 0;
+    if (goalTerms.length) {
+      const low = t.toLowerCase();
+      let hits = 0;
+      for (const term of goalTerms) if (low.includes(term)) hits++;
+      goalOverlap = Math.min(1, hits / Math.min(goalTerms.length, 6));
+    }
+    const id = RECEIPT.exec(t)?.[1];
+    const referenced = (refCounts?.get(s) ?? 0) > 0 || (id !== undefined && recentRefs.has(id)) ? 1 : 0;
+    const bytes = Buffer.byteLength(t);
+    return recency + 2 * hasError + 1.5 * goalOverlap + referenced - 0.3 * Math.log10(Math.max(10, bytes));
+  };
+  const sortByScore = (xs: Slot[]) =>
+    xs
+      .map((s) => ({ s, score: scoreOf(s) }))
+      .sort((x, y) => x.score - y.score || x.s.msg - y.s.msg)
+      .map((x) => x.s);
+
+  const unref = cands.filter((s) => (refCounts?.get(s) ?? 0) === 0);
+  const pool =
+    forceTokens > 0
+      ? [...sortByScore(unref), ...sortByScore(cands.filter((s) => (refCounts?.get(s) ?? 0) > 0))]
+      : sortByScore(unref);
+
   let saved = 0;
   let k = 0;
-  while (k < cands.length && saved < need) {
-    const text = cands[k]!.get() ?? "";
+  while (k < pool.length && saved < need) {
+    const text = pool[k]!.get() ?? "";
     saved += Math.max(0, approxTokens(text) - 60);
     k++;
   }
-  k = Math.min(cands.length, Math.ceil(k / lim.archiveStep) * lim.archiveStep);
-  for (const s of cands.slice(0, k)) {
+  k = Math.min(pool.length, Math.ceil(k / lim.archiveStep) * lim.archiveStep);
+  for (const s of pool.slice(0, k)) {
     const text = s.get() ?? "";
     const id = RECEIPT.exec(text)?.[1] ?? a.archive(text);
     const first = text.replace(/\s+/g, " ").trim().slice(0, 100);
@@ -561,6 +689,38 @@ function countMarks(body: Json): number {
 }
 
 const MAX_MARKS = 4;
+
+function markMessage(m: Json, mark: { type: string }): boolean {
+  if (!m || typeof m !== "object") return false;
+  if (Array.isArray(m.content) && m.content.length) {
+    if (m.content.some((b: Json) => b?.cache_control)) return false;
+    const target = [...m.content]
+      .reverse()
+      .find(
+        (b: Json) => b && typeof b === "object" && b.type !== "thinking" && b.type !== "redacted_thinking",
+      );
+    if (target && !target.cache_control) {
+      target.cache_control = mark;
+      return true;
+    }
+  } else if (typeof m.content === "string" && m.content.length) {
+    m.content = [{ type: "text", text: m.content, cache_control: mark }];
+    return true;
+  }
+  return false;
+}
+
+function hasArchivedContent(m: Json): boolean {
+  if (!m || typeof m !== "object") return false;
+  if (typeof m.content === "string") return ARCHIVED.test(m.content);
+  if (!Array.isArray(m.content)) return false;
+  return m.content.some((b: Json) => {
+    if (!b || typeof b !== "object") return false;
+    if (typeof b.text === "string" && ARCHIVED.test(b.text)) return true;
+    if (b.type === "tool_result" && typeof b.content === "string" && ARCHIVED.test(b.content)) return true;
+    return false;
+  });
+}
 
 /** Add Sieve's marks only in free slots, never touching the client's. Returns how many were added. */
 export function addCacheMarks(body: Json): number {
@@ -602,22 +762,20 @@ export function addCacheMarks(body: Json): number {
   }
   // 3. the conversation so far (everything before the newest user turn; never mark thinking blocks)
   if (free > 0 && Array.isArray(body.messages) && body.messages.length >= 3) {
-    const m = body.messages[body.messages.length - 2];
-    if (m && Array.isArray(m.content) && m.content.length) {
-      const target = [...m.content]
-        .reverse()
-        .find(
-          (b: Json) => b && typeof b === "object" && b.type !== "thinking" && b.type !== "redacted_thinking",
-        );
-      if (target && !target.cache_control) {
-        target.cache_control = mark;
+    if (markMessage(body.messages[body.messages.length - 2], mark)) {
+      free--;
+      added++;
+    }
+  }
+  // 4. dedicated intermediate checkpoint at the archived-prefix boundary
+  if (free > 0 && Array.isArray(body.messages) && body.messages.length >= 4) {
+    for (let i = body.messages.length - 3; i >= 0; i--) {
+      if (!hasArchivedContent(body.messages[i])) continue;
+      if (markMessage(body.messages[i], mark)) {
         free--;
         added++;
       }
-    } else if (m && typeof m.content === "string" && m.content.length) {
-      m.content = [{ type: "text", text: m.content, cache_control: mark }];
-      free--;
-      added++;
+      break;
     }
   }
   return added;
@@ -637,15 +795,16 @@ function history(body: Json, slots: Slot[], lim: ProxyLimits, a: Archiver, st: S
     : Array.isArray(body.contents)
       ? body.contents.length
       : 0;
+  let refCounts: Map<Slot, number> | undefined;
   if (lim.foldHistory) {
     foldResults(slots, a, lim.foldResultBytes, st);
-    dedupHistory(slots, a, st);
+    refCounts = dedupHistory(slots, a, st);
     foldUserContext(body, a, st);
   }
   const midTotal = approxTokens(JSON.stringify(body));
   if (lim.foldHistory && !force) compactOlderResults(body, slots, midTotal, window, lim, a, st, n);
   const total = approxTokens(JSON.stringify(body));
-  if (lim.foldHistory || force) archiveOld(slots, total, window, lim, a, st, force, n);
+  if (lim.foldHistory || force) archiveOld(body, slots, total, window, lim, a, st, force, n, refCounts);
 }
 
 export function transformAnthropic(

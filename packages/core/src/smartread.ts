@@ -32,6 +32,8 @@ export interface ReadInput {
   externalRefs?: ExternalRef[];
   intent?: string;
   outlineAboveBytes: number;
+  /** Optional context pressure in [0, 1] to tighten read thresholds smoothly. */
+  pressure?: number;
   /** How the agent gets the whole file anyway, e.g. "read it again" or 'sieve_read with "full": true'. */
   again: string;
   /** How the agent asks for a range, e.g. "Read with offset/limit". */
@@ -75,8 +77,20 @@ export function decideRead(i: ReadInput): ReadDecision {
       };
     }
   }
-  if (i.state.size <= i.outlineAboveBytes) return { kind: "full" };
-  return { kind: "outline", message: renderOutline(i) };
+  const p =
+    i.pressure !== undefined && Number.isFinite(i.pressure) ? Math.min(1, Math.max(0, i.pressure)) : 0;
+  const effectiveOutlineAbove = Math.round(i.outlineAboveBytes * (1 - 0.5 * p));
+  if (i.state.size <= effectiveOutlineAbove) return { kind: "full" };
+  const msg = renderOutline(i);
+  const msgBytes = byteLength(msg);
+  if (i.state.size > 16 * 1024) {
+    const minSave = Math.round(12 * 1024 * (1 - 0.5 * p));
+    const maxRatio = 0.5 + 0.25 * p;
+    if (i.state.size - msgBytes < minSave && msgBytes > i.state.size * maxRatio) {
+      return { kind: "full" };
+    }
+  }
+  return { kind: "outline", message: msg };
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
