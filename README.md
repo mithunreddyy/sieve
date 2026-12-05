@@ -1,197 +1,365 @@
 # Sieve
 
-Sieve sits between a coding agent and its tools. When a tool returns a lot of output (a test run, a log, a large JSON response, a big file), Sieve archives the full output on your machine and hands the agent a short receipt instead: the errors, the parts that matter, and an id. The agent can expand that id at any time and get the original bytes back. Everything archived is searchable.
+**Sieve keeps your AI coding agent from drowning in its own tool output.**
 
-It runs locally: a per-user daemon (`sieved`), a small Go hook binary, and an MCP server. No network calls unless you turn them on. Apache-2.0.
+When an AI agent such as Claude Code runs your tests, reads a log, or opens a big file, all of that text goes into the model's memory. Most of it is noise: thousands of passing tests, repeated log lines, boilerplate. The noise costs money, and it pushes out the things the agent actually needs to remember.
 
-**Status: pre-release.** There is no published binary yet. You build from source. Claude Code is the only agent it is used with day to day.
+Sieve sits in the middle. It saves the full output on your computer and gives the agent a short summary instead: the errors, the important lines, and a claim ticket. If the agent needs the full text later, it hands in the ticket and gets every byte back.
+
+> Status: **pre-release**. There is no download yet; you build it from source. It is used every day with Claude Code on macOS. License: Apache-2.0.
+
+---
+
+## Contents
+
+1. [The idea in one picture](#the-idea-in-one-picture)
+2. [A real example](#a-real-example)
+3. [Words you will see](#words-you-will-see)
+4. [Should you install it?](#should-you-install-it)
+5. [Results](#results)
+6. [Install](#install)
+7. [How it works, step by step](#how-it-works-step-by-step)
+8. [The 11 tools the agent gets](#the-11-tools-the-agent-gets)
+9. [What has not been checked yet](#what-has-not-been-checked-yet)
+10. [Run the tests and benchmarks yourself](#run-the-tests-and-benchmarks-yourself)
+
+---
+
+## The idea in one picture
+
+Think of a coat check. You hand over a heavy coat, you get a small ticket, and you can get the coat back whenever you want. Sieve does the same with tool output.
+
+```text
+   Without Sieve                          With Sieve
+
+   tool runs                              tool runs
+      │                                      │
+      ▼                                      ▼
+   3,000 lines of output          Sieve saves all 3,000 lines on your disk
+      │                                      │
+      ▼                                      ▼
+   all of it goes into           the agent gets a short summary:
+   the agent's memory              the failure, a count of what passed,
+                                   and a ticket (an id like s_q6krz4opguxq)
+                                             │
+                                             ▼
+                                  need more? sieve_get with the ticket
+                                  returns the original, exactly
+```
+
+Three promises Sieve keeps, each checked by tests:
+
+| Promise | What it means for you |
+|---|---|
+| **Nothing is lost** | The full output is saved before anything is shortened. The ticket always gets it back exactly. (Secrets such as API keys are the one exception: they are masked before saving, so they never sit in the database.) |
+| **Errors are never cut** | Error lines always reach the agent in full. |
+| **It never gets in the way** | If Sieve crashes, is slow, or is not running, the agent gets the normal output as if Sieve were not there. |
+
+---
+
+## A real example
+
+During testing, a command printed 3,000 lines: 2,999 passing tests and one failure. That is 38,010 tokens (about 128 KB). Here is everything the agent received from Sieve instead:
+
+```text
+[sieve s_q6krz4opguxq] 38,010 tokens (o200k_base), 3,000 lines
+extractor: repeats · dropped: 2,999 lines folded into 1 repeating template
+───
+3,000 lines in 2 templates:
+2999× PASS src/feature<n>/widget.test.ts (<n> ms) (L1–L3000)
+L1501: FAIL src/feature1500/widget.test.ts ● TypeError: Cannot read properties of undefined (reading 'id')
+───
+Full output archived (128 KB). Expand: sieve_get {"id":"s_q6krz4opguxq"}, or a range: {"id":"s_q6krz4opguxq","lines":"a-b"}
+Do not re-run the command to see more.
+```
+
+The one line that matters (the failure on line 1501) is there word for word. The 2,999 passing lines became one summary line. The ticket `s_q6krz4opguxq` brings back all 3,000 lines if needed.
+
+---
+
+## Words you will see
+
+| Word | Plain meaning |
+|---|---|
+| **Agent** | An AI that writes code by running tools on your machine, for example Claude Code. |
+| **Tool output** | The text a command prints: test results, logs, file contents, search results. |
+| **Token** | The unit AI models read and charge for. Roughly 3 to 4 characters of English. Fewer tokens means a cheaper, less cluttered conversation. |
+| **Context** | The model's working memory for this conversation. It has a size limit. |
+| **Compaction** (`/compact`) | When the context fills up, the agent summarises the conversation and forgets the details. Sieve keeps a short note of what mattered so the agent can pick up again. |
+| **Receipt** | Sieve's short summary of a large output, with a ticket id. |
+| **Archive** | The local database on your disk where Sieve keeps the full outputs (`~/.sieve`). |
+| **Hook** | A small program Claude Code calls after each tool runs. This is how Sieve sees the output. |
+| **MCP** | A standard way to give an agent extra tools. Sieve adds 11 of them (listed below). |
+| **Daemon** | A background program. Sieve's is called `sieved`; it stops on its own after 30 idle minutes. |
+
+---
 
 ## Should you install it?
 
-What it does well, measured on this repo's benchmarks (method and numbers below):
+**It is a good fit if:**
 
-- Cuts the tokens of large tool output the agent sees by 54% across 35 real captured outputs, compared with what Claude Code shows on its own, without losing a fact Claude Code would have shown.
-- Keeps every error line. Errors are cleaned of terminal codes, never cut.
-- Gives the agent a way back: `sieve_get` returns the archived original exactly, so a receipt that drops something costs one more call, not lost data.
-- Keeps working state across `/compact`: after compaction the agent gets a short block with the goal, open errors, decisions and pointers to archived evidence.
+- your sessions run long test suites, read large logs, or return big JSON;
+- your sessions run long enough to hit compaction;
+- you want every tool output saved and searchable later.
 
-What it does not do, measured the same way:
+**It is probably not worth it if:**
 
-- **On short tasks it barely changes your bill.** In paired live runs on Claude Code 2.1.335 with Haiku, Sieve saved 8.3% on the dev task set and 2.1% on the held-out set. The held-out figure is not distinguishable from zero (95% interval −4.9% to +9.2%). Some tasks cost more with Sieve because the agent took extra turns.
-- The large savings measured on long sessions come from a replay with a modelled baseline, not from live paid runs. Treat them as an upper bound until a live long-session run confirms them.
+- your sessions are short and your main goal is a lower bill. On short tasks, the live tests below show a small saving at best;
+- you are on Windows (not supported);
+- you use an agent other than Claude Code and need more than search (see the next table).
 
-Install it if your sessions produce a lot of tool output (long test suites, logs, big JSON, long-running work that hits compaction) and you want that output archived and searchable. Skip it if your sessions are short and your main goal is a lower bill.
+**What it costs you to run:**
 
-Costs of running it: a daemon in the background (exits after 30 idle minutes by default), a `sieve` binary of 111 to 136 MB (mostly the embedded Bun runtime), and a SQLite archive under `~/.sieve` that grows until you purge it.
+- a background program that starts on demand and stops after 30 idle minutes;
+- a `sieve` program of 111 to 136 MB (most of that is the Bun runtime built into it);
+- disk space for the archive, which grows until you delete old entries (`sieve purge`).
 
-## Supported agents
+**Which agents work:**
 
-| Agent | State |
+| Agent | How well |
 |---|---|
-| Claude Code | In daily use through hooks and MCP (plugin or `sieve setup`). Tool output is replaced by receipts. |
-| Gemini CLI, Qwen Code, OpenCode, Cursor, Codex CLI, Copilot CLI | Preview. Adapters are built from each agent's source or docs and tested against replayed payloads. No real session has been recorded. On most of them the agent still receives full output; Sieve archives it and makes it searchable. |
-| Zed, Goose and other MCP clients | MCP tools only, no hooks. |
+| Claude Code | Fully. Large outputs are replaced by receipts. Used every day. |
+| Gemini CLI, Qwen Code, OpenCode, Cursor, Codex CLI, Copilot CLI | Preview. Built from each agent's docs and tested with recorded examples, but never tried in a real session. Most of these agents do not let Sieve replace output, so Sieve only saves it and makes it searchable. |
+| Zed, Goose, other MCP apps | The 11 tools only, no automatic summaries. |
 
-The full matrix, with what each agent allows, is in [docs/support-matrix.md](docs/support-matrix.md).
+**Which computers:** macOS is where it is built and used. Linux passes the automated test run (CI) but is not used day to day. Windows does not work.
 
-Platforms: macOS is where it is developed and used. Linux builds and its bubblewrap sandbox have passed CI but are not used day to day. Windows has no daemon transport and no sandbox backend.
+---
 
-## Install (from source)
+## Results
 
-You need [Bun](https://bun.sh) 1.4+ and [Go](https://go.dev) 1.23+.
+Everything here was measured on 5 December 2026 with Claude Code 2.1.335 on a Mac. The code was commit `d5c64b3` plus uncommitted changes (fingerprint `7f554222704b`, stored next to the raw results). Nothing below is an estimate unless it says so.
+
+### 1. Does it save money in real sessions?
+
+**Short answer: a little on some tasks, nothing you can count on for others.**
+
+**How it was tested.** We gave Claude Code (the Haiku model) small, realistic coding tasks: find a bug in a log, fix a failing test, read a config. We ran each task 5 times without Sieve and 5 times with Sieve, in fresh project folders, with all other plugins turned off. We recorded the dollar cost Claude Code reported for each run and checked whether the answer was correct. "Dev" tasks were used while building Sieve. "Held-out" tasks were written separately and never used for tuning, so they are the fairer test.
+
+| Task set | Runs compared | Cost without Sieve | Cost with Sieve | Saved | Likely range of the true saving | Correct answers (without / with) |
+|---|---:|---:|---:|---:|---|---|
+| Dev (6 tasks) | 30 pairs | $0.0698 | $0.0640 | **8.3%** | 3.9% to 13.1% | 30/30 · 30/30 |
+| Held-out (10 tasks) | 50 pairs | $0.1488 | $0.1457 | **2.1%** | −4.9% to 9.2% | 50/50 · 50/50 |
+
+How to read the "likely range": we resampled the runs 10,000 times to see how much the result could move by chance (a 95% bootstrap interval). For the held-out set the range includes zero, so **we cannot say Sieve saved money there**.
+
+Task by task, the held-out results go both ways:
+
+| Held-out task | Saved with Sieve |
+|---|---:|
+| `build` | **+47.7%** |
+| `migration_rollback` | +4.6% |
+| `deps` | +3.8% |
+| `fixrerun` | −2.0% |
+| `multi_log_chain` | −3.1% |
+| `api_outlier` | −7.3% |
+| `pytest_traceback` | −7.6% |
+| `correlate` | −8.4% |
+| `lint_cascade` | −14.4% |
+| `refactor_symbol` | −18.9% |
+
+A negative number means Sieve cost more. In those tasks the agent took extra steps with Sieve (227 steps in total against 207 without). Sieve never made an answer wrong.
+
+**Why older numbers were bigger.** On Claude Code 2.1.319, the same kind of test showed 33.2% (dev) and 7.3% (held-out) savings. Newer Claude Code versions already shorten large output themselves, so there is less left for Sieve to save on short tasks. An earlier run on 2.1.335 showed 1.7% and 1.1%. All raw results are in [`packages/bench/live/results/`](packages/bench/live/results/).
+
+Total cost of this test: **$0.43 for 160 sessions.**
+
+### 2. How much does it shrink tool output?
+
+These tests replay saved output through Sieve without calling any AI, so they cost nothing and give the same answer every time. "Facts lost" checks a list of must-keep details (an error message, a version number, a failing file) for each output.
+
+| What was tested | Before → after | Smaller by | Facts lost |
+|---|---|---:|---|
+| 35 real outputs (tests, logs, git, JSON, web pages), compared with what Claude Code shows on its own | 49,865 → 23,125 tokens | **54%** | 0 that Claude Code would have shown |
+| Outputs over 30 KB (Claude Code itself only shows a 2 KB preview of these) | 13,396 → 3,807 tokens | **72%** | 1 of 5 with Sieve, 3 of 5 without |
+| 5 typical cases (logs, stack traces, JSON, tests, code) | 102,180 → 18,435 tokens | **82%** | none |
+| First read of large source files (Sieve sends an outline plus the relevant functions) | 146,793 → 15,563 tokens | **89%** | 12 of 12 targets found |
+
+One catch on the last row: if the agent then needs the whole file, it pays for the outline and the full file.
+
+### 3. Long sessions (a simulation, not live)
+
+Short tasks rarely fill the context. Long ones do, and that is where Sieve should help most. Sieve ran six scripted 30-step sessions, each with one or two compactions. The "with Sieve" side used the real Sieve. The "without Sieve" side is **a simulation** of how Claude Code 2.1.335 behaves, not a real session.
+
+| | Without Sieve (simulated) | With Sieve |
+|---|---:|---:|
+| Total tokens across the 6 sessions | 3,660,962 | 969,933 (**73.5% fewer**) |
+| Details still remembered after compaction | 53% | **100%** |
+
+Treat this as an upper bound. A real-session version of this test exists (`packages/bench/live/long_session.py`) but has not been run yet.
+
+### 4. Does it find things again?
+
+When the agent searches the archive, how often is the right result first?
+
+| Test | Right result first | In the top 5 | Score (MRR, 1.0 is perfect) |
+|---|---:|---:|---:|
+| Archive search, 24 practice questions | 79% | 96% | 0.865 |
+| Archive search, 16 held-out questions | 88% | | 0.906 |
+
+### 5. Is it fast and stable?
+
+| Check | Result |
+|---|---|
+| Time Sieve adds to a small tool call | typically 2.24 ms; 99% of calls under 4.76 ms |
+| Time for a 600 KB output | 99% of calls under 12.99 ms |
+| Claude Code's time limit for a hook | 250 ms (Sieve's own release limit: 30 ms warm, 200 ms for large output; both pass) |
+| Automated tests (`bun test`) | **1,191 pass, 0 fail** |
+| Go hook tests, type checks, lint | all pass |
+| The 11 agent tools, tested end to end | 22 tests pass |
+
+---
+
+## Install
+
+You need [Bun](https://bun.sh) 1.4 or newer and [Go](https://go.dev) 1.23 or newer.
 
 ```sh
+# 1. Get the code and build it
 git clone https://github.com/mithunreddyy/sieve.git
 cd sieve
 bun install
-bun run build                                        # dist/sieve and dist/sieve-hook
+bun run build                                      # creates dist/sieve and dist/sieve-hook
 
-./dist/sieve setup --agents claude-code --dry-run    # shows every config change first
-./dist/sieve setup --agents claude-code              # backs up settings, installs hooks and MCP
-./dist/sieve doctor                                  # checks binaries, daemon, hooks, MCP, isolation
+# 2. See what setup would change, without changing anything
+./dist/sieve setup --agents claude-code --dry-run
+
+# 3. Set it up for Claude Code (your settings are backed up first)
+./dist/sieve setup --agents claude-code
+
+# 4. Check that everything is working
+./dist/sieve doctor
 ```
 
-To remove it: `./dist/sieve setup --remove`, or restore the exact pre-setup files with `./dist/sieve setup --restore <backup-dir>`.
+**To remove it:** `./dist/sieve setup --remove`. To put your settings back exactly as they were: `./dist/sieve setup --restore <backup-folder>`.
 
-### As a Claude Code plugin
+<details>
+<summary><strong>Or install it as a Claude Code plugin</strong></summary>
 
 ```sh
 claude plugin marketplace add mithunreddyy/sieve
 claude plugin install sieve@sieve
 ```
 
-Then inside Claude Code run `/sieve:install --from <path-to-dist>` (there is no release to download yet), reconnect the MCP server with `/mcp`, and check with `/sieve:doctor`. If you used `sieve setup` before, run `sieve setup --remove --agents claude-code` first so the hooks are not registered twice.
+Inside Claude Code:
 
-## How it works
+1. Run `/sieve:install --from <path-to-your-dist-folder>` (there is no download yet, so point it at your build).
+2. Run `/mcp` and reconnect `sieve`, or restart Claude Code.
+3. Run `/sieve:doctor` to check.
+
+If you used `sieve setup` before, run `sieve setup --remove --agents claude-code` first so Sieve is not installed twice.
+
+</details>
+
+**Everyday commands:**
+
+| Command | What it does |
+|---|---|
+| `sieve status` | Is Sieve running, which agents use it, what isolation is in force |
+| `sieve stats` | How much it saved, after subtracting what Sieve itself added |
+| `sieve doctor` | Checks the install and tells you how to fix problems |
+| `sieve purge --older-than 30 --yes` | Deletes archived output older than 30 days |
+
+---
+
+## How it works, step by step
 
 ```text
-Claude Code ──hook──▶ sieve-hook (Go) ──unix socket──▶ sieved ──▶ SQLite archive per project
-     ▲                                                    │       (compressed blobs, FTS5, trigram)
-     └────────────── receipt + optional note ◀────────────┘
-Claude Code ──MCP───▶ sieve mcp (stdio) ──▶ sieved        11 tools: sieve_get, sieve_search, ...
+ Claude Code ──hook──▶ sieve-hook (small Go program) ──▶ sieved (background) ──▶ archive on your disk
+      ▲                                                       │
+      └──────────────── short summary + ticket ◀──────────────┘
+
+ Claude Code ──MCP──▶ sieve mcp ──▶ sieved                   (the 11 tools)
 ```
 
-1. A tool finishes. Claude Code calls the hook, which forwards the output to the daemon over a local socket.
-2. The daemon masks secrets (`<secret:kind#N>`; raw secrets never reach the database), stores the output under an id that is the hash of its bytes, and only then decides whether to shorten it.
-3. Output under 4 KB, or where shortening would save little, passes through unchanged.
-4. A format-aware extractor writes the receipt: test runners and linters keep every failure; JSON keeps the schema, anomalies and samples; logs fold into templates with rare lines kept; unrecognised repetitive text folds by template. Large source files get an outline and the functions matching the request; a re-read reports `unchanged` or only the changed hunks.
-5. The receipt depends only on the output bytes: no clocks, session ids or counters. That keeps prompt caches valid, and a test checks receipts are byte-identical across sessions.
+1. **A tool finishes.** Claude Code passes its output to `sieve-hook`, which forwards it to the background program over a private local connection.
+2. **Secrets are hidden.** Anything that looks like a password, token or key becomes `<secret:kind#N>`.
+3. **The output is saved first.** Its ticket id is a fingerprint (hash) of the text, so the same output always gets the same id.
+4. **Small output is left alone.** Anything under 4 KB, or anything Sieve cannot shrink much, goes to the agent unchanged.
+5. **A specialist summarises the rest.** Different kinds of output get different handling:
 
-If the daemon is down, slow, or errors, the hook exits 0 with empty output and the agent gets the original output. Sieve never blocks the agent.
+   | Output | What the agent gets |
+   |---|---|
+   | Test runs and linters | Every failure in full; passing tests counted, not listed |
+   | JSON | The shape of the data, unusual values, and a few samples |
+   | Logs | Repeated lines grouped into patterns; rare lines and errors kept |
+   | Large source files | An outline plus the functions related to your request; on a re-read, "unchanged" or only what changed |
+   | Running the same command again | What got fixed, what is new, what still fails |
 
-Other parts, each with its own tests: **Guard** checks shell commands before they run (enforcing by default, with presets and per-rule tests); `sieve_run` runs commands in a Seatbelt (macOS) or bubblewrap (Linux) sandbox and states the isolation actually in force; **memory** stores project facts with trust levels and refuses credentials; an optional local **proxy** compacts older tool results in the request history.
+6. **The summary is the same every time.** It depends only on the output, never on the time or session. That keeps the AI provider's cache working, which keeps costs down. A test checks this.
 
-### MCP tools
+**Extra safety features**, each with its own tests:
 
-| Tool | What it does |
+- **Guard** checks shell commands before they run and blocks risky ones (on by default).
+- **Sandbox**: commands run through `sieve_run` are isolated from the rest of your system on macOS and Linux, and Sieve tells you honestly when isolation is not available.
+- **Memory** saves project facts between sessions and refuses to store passwords.
+- **Local proxy** (optional) shortens old tool results in the conversation history.
+
+Sieve never contacts the internet unless you turn on a feature that needs it.
+
+---
+
+## The 11 tools the agent gets
+
+| Tool | In plain words |
 |---|---|
-| `sieve_get` | Expand an archived result exactly (whole or a line range), or poll a background job. |
-| `sieve_search` | Full-text and symbol search across everything archived or indexed. |
-| `sieve_read` | Read a file: an outline for large files, `unchanged` or changed hunks on a re-read, all lines with `full: true`. |
-| `sieve_run` | Run a command or script in the sandbox, with Guard checks and a receipt. |
-| `sieve_batch` | Run several commands, archive all of them, return only the lines answering your queries. |
-| `sieve_index` | Index folders, text, or (opt-in) HTTPS pages for search. |
-| `sieve_resume` | The session state block after compaction, or one session-log row in full. |
-| `sieve_remember` | Save a project or global fact. |
-| `sieve_recall` | Look up saved facts; flags facts whose files changed. |
-| `sieve_schema` | Full schema of a tool whose description the proxy trimmed. |
-| `sieve_stats` | Archive size, net tokens saved after Sieve's own additions, hook latency, compactions. |
+| `sieve_get` | "Give me the full output for this ticket" (or just lines 40 to 80). |
+| `sieve_search` | "Find where I saw this error before." |
+| `sieve_read` | Read a file smartly: an outline for big files, only the changes on a re-read. |
+| `sieve_run` | Run a command safely in the sandbox and get a summary back. |
+| `sieve_batch` | Run several commands at once and get back only the lines that answer a question. |
+| `sieve_index` | Add folders, notes, or web pages (if allowed) to the search. |
+| `sieve_resume` | "Remind me what I was doing" after a compaction. |
+| `sieve_remember` | Save a fact about the project for later sessions. |
+| `sieve_recall` | Look up saved facts; warns when a fact may be out of date. |
+| `sieve_schema` | Show a tool's full instructions when the proxy shortened them. |
+| `sieve_stats` | How much has been saved, how fast hooks run, how many compactions happened. |
 
-All 11 were exercised end to end through the MCP server in `packages/mcp/test/e2e.test.ts` (22 tests), including a background `sieve_run` job and `sieve_resume` after a real hook event.
+---
 
-## Results
+## What has not been checked yet
 
-All numbers below come from runs on 2026-12-05 against commit `d5c64b3` plus uncommitted changes (diff fingerprint `7f554222704b`), Claude Code 2.1.335, macOS. Token counts use the o200k_base tokenizer.
+We only claim what tests or real runs have shown. These have not been shown yet:
 
-### Live paired runs (real Claude Code sessions, real cost)
+- No agent other than Claude Code has been tried in a real session.
+- Windows does not work.
+- Linux has only been tested by the automated CI runs.
+- Savings on long, compaction-heavy sessions have not been measured with real sessions (only the simulation above).
+- There is no signed, downloadable release, so `/sieve:install` has nothing to download yet.
+- The optional proxy has only been tested against a fake AI server.
 
-Method: `packages/bench/live/bench.py` runs each task with `claude -p` twice, once without Sieve and once with Sieve's hooks, in fresh projects. Both arms load only project settings, so the user's own plugins and hooks are off in both. Five repetitions per task, Haiku. Cost is what Claude Code reports per run. The interval is a bootstrap over tasks and repetitions (`dollars.py`).
+---
 
-| Set | Pairs | Without Sieve | With Sieve | Saved | 95% interval | Correct (without / with) |
-|---|---:|---:|---:|---:|---|---|
-| Dev (6 tasks) | 30 | $0.0698 | $0.0640 | 8.3% | 3.9% to 13.1% | 30/30 · 30/30 |
-| Held-out (10 tasks) | 50 | $0.1488 | $0.1457 | 2.1% | −4.9% to 9.2% | 50/50 · 50/50 |
-
-Per task on the held-out set, the spread is wide: `build` cost 48% less with Sieve, while `refactor_symbol` cost 19% more and `lint_cascade` 14% more, both from extra turns (the Sieve arm took 227 turns in total against 207). Sieve did not change correctness on any task.
-
-An earlier run of the same harness on the same Claude Code version, against an earlier state of the code, measured 1.7% (dev) and 1.1% (held-out), both within noise. The difference between the two runs is within the noise of the held-out set, so read these as "a small saving at best on short tasks". Runs on Claude Code 2.1.319 measured 33.2% and 7.3%. Claude Code's own handling of tool output improved between those versions, so the baseline is cheaper and there is less left for Sieve to save on short tasks. Raw results for every run are in `packages/bench/live/results/`.
-
-Total spent on this run: $0.43 for 160 sessions.
-
-### Offline benchmarks (no API calls)
-
-| Benchmark | Result |
-|---|---|
-| Replay of 35 real captured tool outputs through the hook path | 49,865 → 23,125 tokens against what Claude Code alone shows (54% fewer). Facts lost: 2 with Claude Code alone, 1 with Sieve, 0 that Claude Code would have shown. |
-| Outputs over 30 KB (Claude Code shows a 2 KB preview) | 13,396 → 3,807 tokens (72% fewer). Facts lost: 3 of 5 with Claude Code alone, 1 with Sieve. |
-| Five output surfaces (logs, stack traces, JSON, tests, code) | 102,180 → 18,435 tokens (82% fewer), all facts kept. |
-| First read of large source files | 146,793 → 15,563 tokens (89% fewer), 12 of 12 targets found. An agent that then needs the whole file pays the full cost plus the outline. |
-| Archive search, 24 dev queries | hit@1 0.792, hit@5 0.958, MRR 0.865 |
-| Archive search, 16 held-out queries | MRR 0.906 with tuned weights, 0.865 with defaults |
-| Matching-lines ranking, 6 held-out cases | MRR 0.833 (tuned and default equal) |
-
-### Long sessions (replay with a modelled baseline)
-
-`bun run bench sessions` drives six scripted 30-turn sessions, each with one or two `/compact` boundaries, through a real daemon. The "without Sieve" side is a model of Claude Code 2.1.335's behaviour (2 KB previews over 30 KB, older results elided to stubs, a lossy summary at compaction), not a live session.
-
-| | Without Sieve (modelled) | With Sieve |
-|---|---:|---:|
-| Cumulative context tokens, 6 sessions | 3,660,962 | 969,933 (73.5% fewer) |
-| Facts recalled after compaction | 53% | 100% |
-| Slowest hook p95 | | 11.06 ms |
-
-These numbers depend on how well the model matches Claude Code. A live long-session harness exists (`packages/bench/live/long_session.py`) but has not been run for this release.
-
-### Speed and tests
-
-| Check | Result |
-|---|---|
-| Hook latency, Go shim, warm, small PreToolUse | p50 2.24 ms, p99 4.76 ms (300 calls) |
-| Hook latency, 3.5 KB output with cross-call dedup | p99 23.54 ms |
-| Hook latency, 600 KB output, archived with a 2 KB receipt | p99 12.99 ms |
-| Release latency gate (warm p99 ≤ 30 ms, large ≤ 200 ms, under the 250 ms hook timeout) | pass |
-| `bun test` | 1,191 pass, 0 fail, 83 files |
-| `go test` and `go vet` (shim) | pass |
-| Typecheck and Biome lint | pass |
-
-## What has not been verified
-
-- No agent other than Claude Code has had a recorded real session.
-- Windows: no daemon transport, no sandbox.
-- Linux: CI only.
-- The cost benefit on long, compaction-heavy sessions has not been measured live.
-- No signed or notarised release exists; `/sieve:install` has nothing to download until one is published.
-- The proxy's cache-aware compaction is tested against a fake upstream only.
-
-## Reproduce
+## Run the tests and benchmarks yourself
 
 ```sh
-bun run build && ./dist/sieve daemon stop
-bun test
-bun run bench all              # replay, compression, reads, latency gates
-bun run bench sessions         # long-session replay
-bun run bench search           # archive search
-bun run bench train --out /tmp/train.json
+bun run build && ./dist/sieve daemon stop    # build, and make sure the new build is used
 
-# Live paired runs. These call the Claude API through `claude` and cost money (about $0.43 for both sets).
+bun test                                     # all automated tests
+bun run bench all                            # output shrinking, file reads, speed
+bun run bench sessions                       # long-session simulation
+bun run bench search                         # search quality
+```
+
+The live cost test calls the Claude API and **costs real money** (about $0.43 for both task sets with Haiku):
+
+```sh
 python3 -I packages/bench/live/bench.py --set dev --reps 5 --model haiku --out /tmp/dev.jsonl
 python3 -I packages/bench/live/bench.py --set heldout --reps 5 --model haiku --out /tmp/heldout.jsonl
 python3 -I packages/bench/live/dollars.py /tmp/dev.jsonl /tmp/heldout.jsonl
+```
 
-# Stored results for this README
+To re-check the numbers in this README from the saved results, at no cost:
+
+```sh
 python3 -I packages/bench/live/dollars.py packages/bench/live/results/*-cc2.1.335-r2.jsonl
 ```
 
-## Day-to-day commands
+---
 
-- `sieve status`, `sieve stats`: what Sieve is doing and what it saved, net of its own additions.
-- `sieve purge --session <id> | --project | --older-than <days> --yes`: delete archived data. Or set `[archive] retention_days` in `~/.sieve/config.toml`.
-- `sieve calibrate`: per-extractor rate of `sieve_get` expansions; `--apply` relaxes budgets where receipts are expanded too often.
-- Web indexing is off until you set `[fetch] enabled = true`; only public HTTPS addresses are allowed.
+## Learn more
 
-## More
-
-- [DESIGN.md](DESIGN.md): protocol, schema, tool schemas, extractor contract, Guard rules.
-- [PLAN.md](PLAN.md): what each slice shipped, known gaps, deviations.
-- [docs/adr/](docs/adr/): architecture decision records.
-- [SECURITY.md](SECURITY.md): secret masking and sandbox limits.
+- [DESIGN.md](DESIGN.md): how every part is built
+- [PLAN.md](PLAN.md): what is done, what is missing, and what changed along the way
+- [docs/adr/](docs/adr/): why key decisions were made
+- [SECURITY.md](SECURITY.md): how secrets and the sandbox are handled
