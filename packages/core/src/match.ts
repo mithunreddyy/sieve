@@ -1,4 +1,5 @@
 import { cleanPrompt } from "./intent.ts";
+import { bm25Lines, lineTerms, rankedLines } from "./rank.ts";
 import { byteLength } from "./text.ts";
 
 /**
@@ -30,22 +31,16 @@ const STOP = new Set(
   ),
 );
 
-const words = (s: string) =>
-  s
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u) // underscores split too: PAYMENTS_SERVICE_PORT has the words a question uses
-    .filter(Boolean);
-
-/** A crude plural fold, so "users" in a prompt meets "user" in a line. */
-const fold = (w: string) => (w.length > 4 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
-
+/**
+ * The prompt's words, split like the lines are (PAYMENTS_SERVICE_PORT has the words a question uses;
+ * "users" meets "user"), without stopwords, at most 24.
+ */
 function promptTerms(prompt: string): string[] {
   const out: string[] = [];
-  for (const w of words(cleanPrompt(prompt))) {
+  for (const w of lineTerms(cleanPrompt(prompt), true)) {
     if (STOP.has(w)) continue;
     if (w.length < 3 && !/^\d+$/.test(w)) continue;
-    const f = fold(w);
-    if (!out.includes(f)) out.push(f);
+    if (!out.includes(w)) out.push(w);
     if (out.length >= 24) break;
   }
   return out;
@@ -59,24 +54,12 @@ export function matchingLines(text: string, prompt: string, receipt: string, id?
   const n = lines.length;
   if (n < MIN_LINES) return null;
 
-  // Which lines hold which term, and how rare each term is in this output.
-  const lineTerms: Array<Set<string>> = lines.map((l) => new Set(words(l).map(fold)));
-  const df = new Map<string, number>();
-  for (const t of terms) {
-    let c = 0;
-    for (const s of lineTerms) if (s.has(t)) c++;
-    if (c > 0 && c / n <= RARE) df.set(t, c);
-  }
-  if (!df.size) return null;
-
-  const scored: Array<{ i: number; score: number }> = [];
-  for (let i = 0; i < n; i++) {
-    let score = 0;
-    for (const [t, c] of df) if (lineTerms[i]!.has(t)) score += Math.log(n / c);
-    if (score > 0) scored.push({ i, score });
-  }
-  // Best first; equal scores in reading order, so the result does not depend on sort stability.
-  scored.sort((a, b) => b.score - a.score || a.i - b.i);
+  // BM25 over the lines (rank.ts); terms in more than RARE of the lines say nothing about which is wanted.
+  // Best first, equal scores in reading order (ADR 0031).
+  const scored = rankedLines(bm25Lines(lines, terms, { maxDfShare: RARE, splitIdentifiers: true })).map(
+    (i) => ({ i }),
+  );
+  if (!scored.length) return null;
 
   const shown = (l: string) => l.trim().length > 0 && receipt.includes(l.trim());
   const picked = new Set<number>();

@@ -372,6 +372,25 @@ describe("lifecycle", () => {
     idle!.close();
     busy!.close();
   });
+  test("a request on a socket the daemon already closed fails fast as 'connection closed' (so the MCP proxy reconnects)", async () => {
+    const sock = join(env.home, "c.sock");
+    const d = new Daemon({
+      idleMinutes: 0,
+      socketPath: sock,
+      lockPath: join(env.home, "c.lock"),
+      log: () => {},
+    });
+    expect(await d.start()).toBe(true);
+    const client = await DaemonClient.tryConnect(sock); // connected, then idle, like an MCP proxy
+    expect((await client!.request({ type: "status" })).ok).toBe(true);
+    await d.stop();
+    await Bun.sleep(50); // let the close reach the client
+    const t0 = Date.now();
+    const r = await client!.request({ type: "status" }, 5000);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error.message).toBe("connection closed");
+    expect(Date.now() - t0).toBeLessThan(500);
+  });
   test("a shutdown step that never finishes: the process still ends at the deadline", async () => {
     const d = new Daemon({
       idleMinutes: 0,

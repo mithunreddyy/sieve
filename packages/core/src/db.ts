@@ -88,6 +88,13 @@ export const GLOBAL_MIGRATIONS: Migration[] = [
     // ADR 0028: which arm of the terse-note holdout a call was in (null: not in the experiment).
     db.run("ALTER TABLE proxy_calls ADD COLUMN arm TEXT");
   },
+  (db) => {
+    // Proxy compression, KV-cache deferral, and volatile-prefix telemetry per call.
+    db.run("ALTER TABLE proxy_calls ADD COLUMN deduped INTEGER NOT NULL DEFAULT 0");
+    db.run("ALTER TABLE proxy_calls ADD COLUMN cache_deferred INTEGER NOT NULL DEFAULT 0");
+    db.run("ALTER TABLE proxy_calls ADD COLUMN volatile_prefix INTEGER NOT NULL DEFAULT 0");
+    db.run("ALTER TABLE proxy_calls ADD COLUMN tokens_saved INTEGER NOT NULL DEFAULT 0");
+  },
 ];
 
 export const PROJECT_MIGRATIONS: Migration[] = [
@@ -212,5 +219,11 @@ export const PROJECT_MIGRATIONS: Migration[] = [
       id INTEGER PRIMARY KEY, at INTEGER NOT NULL, session_id TEXT NOT NULL, agent TEXT NOT NULL,
       event TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('context','decision')), tokens INTEGER NOT NULL)`);
     db.run("CREATE INDEX injections_at ON injections(at)");
+  },
+  // 8: track retrieval expansion tax (sieve_get calls on folded archive ids) for conformal risk control.
+  (db) => {
+    db.run("ALTER TABLE folds ADD COLUMN expanded INTEGER NOT NULL DEFAULT 0");
+    db.run("ALTER TABLE folds ADD COLUMN expanded_at INTEGER");
+    db.run("CREATE INDEX IF NOT EXISTS folds_expanded ON folds(extractor, kind, expanded)");
   },
 ];

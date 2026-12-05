@@ -1,0 +1,245 @@
+{
+  "about": "Archive-search evaluation (ADR 0032). Corpus: every fixture in packages/core/fixtures, archived and chunked. A case hits when a returned chunk of the named fixture holds `answer`. Splits by tool family: held-out families (pytest, junit, go, cargo-test, rspec, playwright, mypy, ruff, clang, pip, pnpm) never appear in dev. The held-out split was fixed before any weight was tried.",
+  "cases": [
+    {
+      "split": "dev",
+      "query": "vitest checkout test expected 81 to be 90",
+      "fixture": "vitest/default-two-failures.txt",
+      "answer": "AssertionError: expected 81 to be 90"
+    },
+    {
+      "split": "dev",
+      "query": "which vitest file has the zod parse error",
+      "fixture": "vitest/default-two-failures.txt",
+      "answer": "ZodError"
+    },
+    {
+      "split": "dev",
+      "query": "vitest verbose expected number received string",
+      "fixture": "vitest/verbose-two-failures.txt",
+      "answer": "Expected number, received string"
+    },
+    {
+      "split": "dev",
+      "query": "jest received 81 expected 90 checkout",
+      "fixture": "jest/default-two-failures.txt",
+      "answer": "Received: 81"
+    },
+    {
+      "split": "dev",
+      "query": "jest SyntaxError expected property name in cart.js",
+      "fixture": "jest/default-two-failures.txt",
+      "answer": "SyntaxError: Expected property name"
+    },
+    {
+      "split": "dev",
+      "query": "jest verbose run totals 2 failed 120 passed",
+      "fixture": "jest/verbose-two-failures.txt",
+      "answer": "2 failed, 120 passed, 122 total"
+    },
+    {
+      "split": "dev",
+      "query": "bun test rounds the total failure",
+      "fixture": "bun-test/one-failure.txt",
+      "answer": "(fail) rounds the total"
+    },
+    {
+      "split": "dev",
+      "query": "tsc TS2345 argument not assignable in routes.ts",
+      "fixture": "tsc/many-duplicates.txt",
+      "answer": "routes.ts(3,17): error TS2345"
+    },
+    {
+      "split": "dev",
+      "query": "typescript string or undefined not assignable to number",
+      "fixture": "tsc/many-duplicates.txt",
+      "answer": "Type 'undefined' is not assignable to type 'number'."
+    },
+    {
+      "split": "dev",
+      "query": "eslint undefinedThing is not defined",
+      "fixture": "eslint/stylish-repeated.txt",
+      "answer": "'undefinedThing' is not defined"
+    },
+    {
+      "split": "dev",
+      "query": "how many eslint problems in total",
+      "fixture": "eslint/stylish-repeated.txt",
+      "answer": "60 problems (60 errors, 0 warnings)"
+    },
+    {
+      "split": "dev",
+      "query": "biome unused imports lint rule",
+      "fixture": "biome/lint-repeated.txt",
+      "answer": "lint/correctness/noUnusedImports"
+    },
+    {
+      "split": "dev",
+      "query": "rust mismatched types E0308",
+      "fixture": "rustc/cargo-build.txt",
+      "answer": "error[E0308]: mismatched types"
+    },
+    {
+      "split": "dev",
+      "query": "could not compile shop crate",
+      "fixture": "rustc/cargo-build.txt",
+      "answer": "could not compile `shop`"
+    },
+    {
+      "split": "dev",
+      "query": "commits by Sindre Sorhus",
+      "fixture": "git/log.txt",
+      "answer": "Sindre Sorhus"
+    },
+    {
+      "split": "dev",
+      "query": "git status scratch tmp file untracked",
+      "fixture": "git/status-many.txt",
+      "answer": "scratch-25.tmp"
+    },
+    {
+      "split": "dev",
+      "query": "ripgrep subprocess matches",
+      "fixture": "search/rg-many.txt",
+      "answer": "subprocess"
+    },
+    {
+      "split": "dev",
+      "query": "grep stdout under lib",
+      "fixture": "search/grep-many.txt",
+      "answer": "stdout"
+    },
+    {
+      "split": "dev",
+      "query": "npm request package deprecated warning",
+      "fixture": "pkg/npm-install-deprecated.txt",
+      "answer": "request has been deprecated"
+    },
+    {
+      "split": "dev",
+      "query": "zod package metadata from npm view",
+      "fixture": "json/npm-view.txt",
+      "answer": "\"name\": \"zod\""
+    },
+    {
+      "split": "dev",
+      "query": "vitest parseItem in cart.js",
+      "fixture": "vitest/default-two-failures.txt",
+      "answer": "parseItem"
+    },
+    {
+      "split": "dev",
+      "query": "jest checkout.test.js line 4 column 50",
+      "fixture": "jest/default-two-failures.txt",
+      "answer": "checkout.test.js:4:50"
+    },
+    {
+      "split": "dev",
+      "query": "rust error in src/routes.rs line 12",
+      "fixture": "rustc/cargo-build.txt",
+      "answer": "src/routes.rs:12:22"
+    },
+    {
+      "split": "dev",
+      "query": "biome lint page1.js unused import",
+      "fixture": "biome/lint-repeated.txt",
+      "answer": "page1.js:1:8"
+    },
+    {
+      "split": "heldout",
+      "query": "pytest assert 81.0 == 90 checkout",
+      "fixture": "pytest/default-two-failures.txt",
+      "answer": "AssertionError: assert 81.0 == 90"
+    },
+    {
+      "split": "heldout",
+      "query": "python JSONDecodeError in load_config",
+      "fixture": "pytest/default-two-failures.txt",
+      "answer": "JSONDecodeError: Expecting property name"
+    },
+    {
+      "split": "heldout",
+      "query": "pytest verbose failed test_discount_applied_once",
+      "fixture": "pytest/verbose-two-failures.txt",
+      "answer": "FAILED tests/test_checkout.py::test_discount_applied_once"
+    },
+    {
+      "split": "heldout",
+      "query": "junit xml report failures",
+      "fixture": "junit/pytest-two-failures.txt",
+      "answer": "test_discount_applied_once"
+    },
+    {
+      "split": "heldout",
+      "query": "go test TestDiscountAppliedOnce failed",
+      "fixture": "go-test/verbose-one-failure.txt",
+      "answer": "--- FAIL: TestDiscountAppliedOnce"
+    },
+    {
+      "split": "heldout",
+      "query": "go panic strconv Atoi invalid syntax",
+      "fixture": "go-test/panic.txt",
+      "answer": "panic: strconv.Atoi: parsing \"2x\": invalid syntax"
+    },
+    {
+      "split": "heldout",
+      "query": "cargo test assertion left right failed",
+      "fixture": "cargo-test/one-failure.txt",
+      "answer": "assertion `left == right` failed"
+    },
+    {
+      "split": "heldout",
+      "query": "rspec cart spec expected 90 got 81",
+      "fixture": "rspec/one-failure.txt",
+      "answer": "got: 81.0"
+    },
+    {
+      "split": "heldout",
+      "query": "playwright checkout spec timed out",
+      "fixture": "playwright/one-failure.txt",
+      "answer": "Timed out 5000ms"
+    },
+    {
+      "split": "heldout",
+      "query": "mypy union-attr errors",
+      "fixture": "mypy/many-duplicates.txt",
+      "answer": "[union-attr]"
+    },
+    {
+      "split": "heldout",
+      "query": "ruff F401 unused import count",
+      "fixture": "ruff/many-duplicates.txt",
+      "answer": "Found 105 errors."
+    },
+    {
+      "split": "heldout",
+      "query": "clang missing_fn12 implicit declaration",
+      "fixture": "clang/repeated.txt",
+      "answer": "missing_fn12"
+    },
+    {
+      "split": "heldout",
+      "query": "pip installed requests successfully",
+      "fixture": "pkg/pip-install.txt",
+      "answer": "Successfully installed"
+    },
+    {
+      "split": "heldout",
+      "query": "pnpm added express and webpack versions",
+      "fixture": "pkg/pnpm-add.txt",
+      "answer": "+ express 4.22.3"
+    },
+    {
+      "split": "heldout",
+      "query": "go panic in cart.go line 16",
+      "fixture": "go-test/panic.txt",
+      "answer": "/work/go/cart.go:16"
+    },
+    {
+      "split": "heldout",
+      "query": "mypy error in app/svc9.py",
+      "fixture": "mypy/many-duplicates.txt",
+      "answer": "app/svc9.py:8"
+    }
+  ]
+}

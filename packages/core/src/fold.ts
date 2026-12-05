@@ -4,6 +4,7 @@ import { intentTerms } from "./intent.ts";
 import { queryTerms } from "./search.ts";
 import type { ArchivedItem } from "./store.ts";
 import { byteLength, cleanTerminal, formatInt } from "./text.ts";
+import { countTokens } from "./tokens.ts";
 
 export const THRESHOLDS = {
   /** Output smaller than this passes through untouched. */
@@ -215,6 +216,30 @@ export interface FoldInput {
   compact?: boolean;
   /** Total size of the output when only a prefix of it could be archived. */
   partialOf?: number;
+  /** Override THRESHOLDS.replaceAbove for tiered history compaction of older medium results. */
+  minReplaceBytes?: number;
+  /** Optional per-extractor budget multipliers from `[extract.budget_scales]`. */
+  budgetScales?: Readonly<Record<string, number>>;
+}
+
+function clampScales(scales: Readonly<Record<string, number>>, compact?: boolean): Record<string, number> {
+  const out: Record<string, number> = {};
+  const maxScale = compact ? 1.5 : 3;
+  for (const [k, v] of Object.entries(scales)) {
+    if (Number.isFinite(v)) out[k] = Math.min(maxScale, Math.max(0.5, v));
+  }
+  return out;
+}
+
+function scaleFallbackBudget(b: FallbackBudget, scale?: number): FallbackBudget {
+  if (scale === undefined || !Number.isFinite(scale) || scale === 1) return b;
+  const s = Math.min(3, Math.max(0.5, scale));
+  return {
+    head: Math.round(b.head * s),
+    tail: Math.round(b.tail * s),
+    intent: Math.round(b.intent * s),
+    errors: Math.round(b.errors * s),
+  };
 }
 
 export type FoldDecision = { kind: "pass" } | { kind: "replace"; text: string; extractor: string };
@@ -245,11 +270,14 @@ export function decideFold(input: FoldInput, item: ArchivedItem | null): FoldDec
           text: `${cleaned}\n[sieve ${item.id}] terminal codes removed; original: sieve_get {"id":"${item.id}"}`,
         }
       : { kind: "pass" };
-  if (input.isError || byteLength(cleaned) <= THRESHOLDS.replaceAbove) return cleanedOnly();
+  const replaceAbove = input.minReplaceBytes ?? THRESHOLDS.replaceAbove;
+  if (input.isError || byteLength(cleaned) <= replaceAbove) return cleanedOnly();
+  const scales = input.budgetScales ? clampScales(input.budgetScales, input.compact) : undefined;
   const ex = runExtractors({
     text: cleaned,
     isError: input.isError,
     budget: input.compact ? PREVIEW_EXTRACT_BUDGET : HOOK_EXTRACT_BUDGET,
+    ...(scales ? { budgetScales: scales } : {}),
     ...(input.intent ? { intent: input.intent } : {}),
     ...(input.command ? { command: input.command } : {}),
     ...(input.toolName ? { toolName: input.toolName } : {}),
@@ -257,10 +285,20 @@ export function decideFold(input: FoldInput, item: ArchivedItem | null): FoldDec
   });
   if (ex) {
     const receipt = renderExtraction(item, ex, byteLength(text), input.preface, input.partialOf);
-    if (worthIt(text.length, receipt.length))
-      return { kind: "replace", text: receipt, extractor: ex.extractor };
+    const fitsBytes = worthIt(text.length, receipt.length);
+    // In the marginal compression zone (10-55% byte drop), verify BPE token monotonicity so
+    // formatting/markup overhead never increases billed tokens on non-error outputs.
+    const fitsTokens =
+      input.isError ||
+      ex.keptVerbatim ||
+      receipt.length < text.length * 0.45 ||
+      item.tokens <= 0 ||
+      receipt.length > 32_768 ||
+      countTokens(receipt) < item.tokens;
+    if (fitsBytes && fitsTokens) return { kind: "replace", text: receipt, extractor: ex.extractor };
   }
-  const plan = fallbackPlan(cleaned, input.compact ? PREVIEW_BUDGET : HOOK_BUDGET, input.intent);
+  const fbBudget = input.compact ? PREVIEW_BUDGET : scaleFallbackBudget(HOOK_BUDGET, scales?.fallback);
+  const plan = fallbackPlan(cleaned, fbBudget, input.intent);
   if (!plan) return cleanedOnly();
   const receipt = renderReceipt(item, plan, byteLength(text), undefined, input.preface, input.partialOf);
   return worthIt(text.length, receipt.length)

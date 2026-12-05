@@ -34,6 +34,18 @@ export function renderFrame(
   out.push(
     `${bold(`${t.savedPct}% fewer`)} tokens: ${n(t.tokensIn)} in → ${n(t.tokensOut)} returned over ${n(t.folds)} shortened output(s)  ·  ~$${d.dollars.saved.toFixed(2)} at $${d.dollars.perMillionInput}/M ${dim("(estimate)")}  ·  cache hits ${d.cacheHitRate == null ? dim("not measured") : `${Math.round(d.cacheHitRate * 100)}%`}`,
   );
+  if (d.expansion?.expanded || d.proxyDetails?.tokensSaved) {
+    const bits: string[] = [];
+    if (d.expansion?.expanded)
+      bits.push(
+        `expansion tax ${n(d.expansion.expanded)}/${n(d.expansion.folds)} (${Math.round(d.expansion.rate * 100)}%, 95% UB ${Math.round(d.expansion.wilsonUpper95 * 100)}%)`,
+      );
+    if (d.proxyDetails?.tokensSaved)
+      bits.push(
+        `proxy saved ${n(d.proxyDetails.tokensSaved)} tok${d.proxyDetails.cacheDeferred ? ` (${n(d.proxyDetails.cacheDeferred)} deferred)` : ""}`,
+      );
+    out.push(dim(`  ${bits.join("  ·  ")}`));
+  }
   out.push(rule);
   const table = (title: string, rows: string[]) => {
     out.push(bold(title));

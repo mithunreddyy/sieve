@@ -544,6 +544,7 @@ function afterTool(
     seenWhole();
     return;
   }
+  const budgetScales = ctx.config.extract.budget_scales;
   const d = decideFold(
     {
       text: safe,
@@ -555,10 +556,11 @@ function afterTool(
       ...(previewLine || preface ? { preface: [previewLine, preface].filter(Boolean).join("\n") } : {}),
       ...(pst ? { compact: true } : {}),
       ...(partialOf !== undefined ? { partialOf } : {}),
+      ...(Object.keys(budgetScales).length ? { budgetScales } : {}),
     },
     item,
   );
-  if (d.kind === "replace") {
+  if (d.kind === "replace" && (pst || ev.output.isError || tokOut(d.text) < tokIn)) {
     reply.replaceOutput = d.text;
     // The lines that answer the user's last request, as a note next to the receipt (ADR 0023).
     const matched = bestEffort(ctx, () =>
@@ -575,7 +577,7 @@ function afterTool(
     const lines = safe.split("\n");
     const runs = bestEffort(ctx, () => blocks().find(lines)) ?? [];
     const text = runs.length ? dedupRender(lines, runs, item.id) : "";
-    if (text && worthIt(ev.output.text.length, text.length)) {
+    if (text && worthIt(ev.output.text.length, text.length) && tokOut(text) < tokIn) {
       reply.replaceOutput = text;
       ctx.counters.folds++;
       ctx.counters.tokensIn += tokIn;

@@ -76,6 +76,20 @@ describe("claude-code setup", () => {
     expect(readFileSync(join(s.configDir, "settings.json"), "utf8")).toBe(after);
   });
 
+  test("a rerun after another tool added hooks behind Sieve's changes nothing", () => {
+    const s = sandbox();
+    applySetup(s.opts);
+    const file = join(s.configDir, "settings.json");
+    const settings = JSON.parse(readFileSync(file, "utf8"));
+    for (const ev of ["UserPromptSubmit", "PreToolUse"])
+      settings.hooks[ev].push({ hooks: [{ type: "command", command: `other-tool ${ev}`, timeout: 30 }] });
+    const text = `${JSON.stringify(settings, null, 2)}\n`;
+    writeFileSync(file, text);
+    expect(planSetup(s.opts)).toEqual([]);
+    expect(applySetup(s.opts).changes).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe(text);
+  });
+
   test("--remove strips Sieve and leaves the user's config equivalent to before", () => {
     const s = sandbox();
     applySetup(s.opts);

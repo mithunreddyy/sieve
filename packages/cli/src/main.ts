@@ -16,6 +16,7 @@ import { GlobalStore, loadConfig, paths } from "@sieve/core";
 import { Daemon, DaemonClient } from "@sieve/daemon";
 import { PROTOCOL_VERSION, SIEVE_VERSION, type StatusReport, type ToolResult } from "@sieve/protocol";
 import { detect as detectSandbox } from "@sieve/sandbox";
+import { calibrateCommand } from "./calibrate.ts";
 import { dashCommand, tuiCommand } from "./dash.ts";
 import { guardCommand, guardStatusLine } from "./guard.ts";
 import { runHook } from "./hook.ts";
@@ -494,6 +495,7 @@ const HELP = `sieve ${SIEVE_VERSION} — local context engine for coding agents
   sieve notify-check [--dry-run]  OS notification for an agent whose config no longer points at Sieve
   sieve search <query> [--scope session|worktree|project] [--sort relevance|timeline]
   sieve get <id> [--lines a-b]   expand an archived item exactly
+  sieve calibrate [--all] [--alpha 0.15] [--extra-turn 2200] [--apply] [--json]   conformal risk calibration & budget apply
   sieve stats
   sieve daemon run|stop          run the daemon in the foreground / stop it
   sieve mcp                      MCP stdio server (agents start this)
@@ -591,6 +593,8 @@ async function main(argv: string[]): Promise<number> {
     }
     case "stats":
       return tool("sieve_stats", {});
+    case "calibrate":
+      return calibrateCommand(args);
     case "mcp": {
       const { runMcpServer } = await import("@sieve/mcp");
       await runMcpServer();

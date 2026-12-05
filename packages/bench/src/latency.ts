@@ -345,7 +345,8 @@ export async function runLatency(n = 300): Promise<LatencyRow[]> {
           interrupted: false,
         },
       });
-    await Bun.sleep(2000); // start with the previous rows' background indexing drained
+    // No drain on purpose: the 60 KB row above leaves the watcher refreshing 100 large files, as a real
+    // session does. This row is the guard for ADR 0030 (with slicing off its p99 is ~285 ms and the gate fails).
     await measure(
       "go shim, warm, PostToolUse 3.5 KB output, cross-call block dedup against the reader's index",
       [SHIM, "claude-code", "PostToolUse"],

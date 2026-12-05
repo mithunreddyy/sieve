@@ -27,6 +27,10 @@ export interface RunResult {
   /** Input tokens that were not served from the provider's prompt cache, summed over the session. */
   uncachedInputTokens: number;
   outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  turns?: number;
+  billedDollars?: number;
 }
 
 export interface TaskRow {
@@ -50,6 +54,9 @@ export interface PairedReport {
   meetsTarget: boolean;
   tasks: TaskRow[];
   warnings: string[];
+  /** Trajectory-level billed cost and turn amplification metrics when present on runs. */
+  billed?: { baselineDollars: number; sieveDollars: number; reductionPct: number };
+  turns?: { baselineMean: number; sieveMean: number; expansionRatio: number };
 }
 
 /** mulberry32: a small seeded generator, so a report is reproducible. */
@@ -146,6 +153,33 @@ export function analysePaired(
   });
   tasks.sort((a, b) => a.reductionPct - b.reductionPct);
 
+  const hasBilled =
+    pairs.length > 0 &&
+    pairs.every((p) => p.b.billedDollars !== undefined && p.s.billedDollars !== undefined);
+  const billed = hasBilled
+    ? (() => {
+        const bd = sum(pairs.map((p) => p.b.billedDollars!));
+        const sd = sum(pairs.map((p) => p.s.billedDollars!));
+        return {
+          baselineDollars: Math.round(bd * 10000) / 10000,
+          sieveDollars: Math.round(sd * 10000) / 10000,
+          reductionPct: bd > 0 ? Math.round((1 - sd / bd) * 1000) / 10 : 0,
+        };
+      })()
+    : undefined;
+  const hasTurns = pairs.length > 0 && pairs.every((p) => p.b.turns !== undefined && p.s.turns !== undefined);
+  const turns = hasTurns
+    ? (() => {
+        const bm = sum(pairs.map((p) => p.b.turns!)) / pairs.length;
+        const sm = sum(pairs.map((p) => p.s.turns!)) / pairs.length;
+        return {
+          baselineMean: Math.round(bm * 100) / 100,
+          sieveMean: Math.round(sm * 100) / 100,
+          expansionRatio: bm > 0 ? Math.round((sm / bm) * 1000) / 1000 : 1,
+        };
+      })()
+    : undefined;
+
   return {
     pairs: pairs.length,
     reductionPct: Math.round(point * 10) / 10,
@@ -162,6 +196,8 @@ export function analysePaired(
     meetsTarget: pairs.length > 0 && ci[0] >= target && pWorse >= 0.05,
     tasks,
     warnings,
+    ...(billed ? { billed } : {}),
+    ...(turns ? { turns } : {}),
   };
 }
 
@@ -172,6 +208,16 @@ export function renderPaired(r: PairedReport, target = 50): string {
   L.push(
     `Pairs: ${r.pairs}. Uncached input tokens: **${r.reductionPct}% fewer** (95% interval ${r.ci95[0]}% to ${r.ci95[1]}%).`,
     `Task success: baseline ${r.success.baseline}/${r.pairs}, with Sieve ${r.success.sieve}/${r.pairs}. Only the baseline succeeded in ${r.success.onlyBaseline} pair(s); only Sieve in ${r.success.onlySieve}. One-sided exact test that Sieve is worse: p = ${r.success.pValueWorse} (${r.noSignificantDrop ? "no significant drop" : "**a significant drop**"}).`,
+    ...(r.billed
+      ? [
+          `Total billed cost: baseline $${r.billed.baselineDollars.toFixed(4)} → Sieve $${r.billed.sieveDollars.toFixed(4)} (**${r.billed.reductionPct}%** fewer billed dollars).`,
+        ]
+      : []),
+    ...(r.turns
+      ? [
+          `Mean session turns: baseline ${r.turns.baselineMean} → Sieve ${r.turns.sieveMean} (${r.turns.expansionRatio}× turn ratio).`,
+        ]
+      : []),
     "",
     r.meetsTarget
       ? `The v1.0 target (at least ${target}% fewer uncached input tokens with no significant drop in success) is met: the whole interval is above ${target}%.`

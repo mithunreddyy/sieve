@@ -5,6 +5,7 @@ import { archiveId } from "./ids.ts";
 import { Memory } from "./memory.ts";
 import type { OutlineSymbol } from "./outline/index.ts";
 import { paths } from "./paths.ts";
+import { wilsonBound } from "./policy.ts";
 import type { ProjectRef } from "./project.ts";
 import { EnvValues, type MaskResult, maskSecrets } from "./secrets.ts";
 import { SessionLog } from "./session.ts";
@@ -140,6 +141,89 @@ export class ProjectStore {
          FROM folds WHERE kind IN ('fold','rerun') GROUP BY ${col} ORDER BY ${order} LIMIT ?`,
       )
       .all(limit) as Array<{ key: string; results: number; saved: number }>;
+  }
+
+  /** Increment expansion-tax counter when `sieve_get` expands a previously folded archive id. */
+  recordFoldExpansion(archiveId: string, at = Date.now()): number {
+    return this.db.run(
+      `UPDATE folds SET expanded = expanded + 1, expanded_at = ?
+       WHERE archive_id = ? AND kind IN ('fold','rerun')`,
+      [at, archiveId],
+    ).changes;
+  }
+
+  /** Empirical retrieval expansion rate + 95% Wilson conformal upper bound overall and by extractor. */
+  expansionStats(): {
+    folds: number;
+    expanded: number;
+    empiricalRate: number;
+    wilsonUpper95: number;
+    byExtractor: Array<{
+      extractor: string;
+      folds: number;
+      expanded: number;
+      empiricalRate: number;
+      wilsonUpper95: number;
+    }>;
+  } {
+    const rows = this.db
+      .query(
+        `SELECT COALESCE(extractor, 'fallback') AS extractor, COUNT(*) AS folds,
+           SUM(CASE WHEN expanded > 0 THEN 1 ELSE 0 END) AS expanded
+         FROM folds WHERE kind IN ('fold','rerun')
+         GROUP BY COALESCE(extractor, 'fallback')
+         ORDER BY folds DESC`,
+      )
+      .all() as Array<{ extractor: string; folds: number; expanded: number }>;
+    const folds = rows.reduce((n, r) => n + r.folds, 0);
+    const expanded = rows.reduce((n, r) => n + r.expanded, 0);
+    return {
+      folds,
+      expanded,
+      empiricalRate: folds ? Number((expanded / folds).toFixed(4)) : 0,
+      wilsonUpper95: wilsonBound(expanded, folds).high,
+      byExtractor: rows.map((r) => ({
+        extractor: r.extractor,
+        folds: r.folds,
+        expanded: r.expanded,
+        empiricalRate: r.folds ? Number((r.expanded / r.folds).toFixed(4)) : 0,
+        wilsonUpper95: wilsonBound(r.expanded, r.folds).high,
+      })),
+    };
+  }
+
+  /** Conformal risk-controlled budget multiplier for an extractor when re-fetch rate spikes. */
+  conformalRiskFactor(extractor: string): number {
+    const row = this.db
+      .query(
+        `SELECT COUNT(*) AS folds, SUM(CASE WHEN expanded > 0 THEN 1 ELSE 0 END) AS expanded
+         FROM folds WHERE kind IN ('fold','rerun') AND COALESCE(extractor, 'fallback') = ?`,
+      )
+      .get(extractor) as { folds: number; expanded: number } | null;
+    if (!row || row.folds < 8) return 1;
+    const upper = wilsonBound(row.expanded, row.folds).high;
+    if (upper >= 0.4) return 1.5;
+    if (upper >= 0.25) return 1.25;
+    return 1;
+  }
+
+  /** Raw fold observations for conformal calibration analysis. */
+  foldObservations(
+    limit = 5000,
+  ): Array<{ extractor: string; tokensIn: number; tokensOut: number; expanded: boolean }> {
+    const rows = this.db
+      .query(
+        `SELECT COALESCE(extractor, 'fallback') AS extractor, tokens_in AS tokensIn,
+           tokens_out AS tokensOut, expanded
+         FROM folds WHERE kind IN ('fold','rerun') ORDER BY id DESC LIMIT ?`,
+      )
+      .all(limit) as Array<{ extractor: string; tokensIn: number; tokensOut: number; expanded: number }>;
+    return rows.map((r) => ({
+      extractor: r.extractor,
+      tokensIn: r.tokensIn,
+      tokensOut: r.tokensOut,
+      expanded: r.expanded > 0,
+    }));
   }
 
   /** Record what Sieve added to the agent's context in one hook reply. */
@@ -281,7 +365,7 @@ export class ProjectStore {
    * hook replies instead of blocking on a large item. Re-running after a crash is safe
    * (chunks already present are skipped).
    */
-  indexStep(id: string, maxChunks = 8): { done: boolean; inserted: number } {
+  indexStep(id: string, maxChunks = 4): { done: boolean; inserted: number } {
     let p = this.pending.get(id);
     if (!p) {
       const row = this.db.query("SELECT indexed FROM archive WHERE id = ?").get(id) as {
@@ -471,12 +555,17 @@ export class ProjectStore {
   commandStat(
     worktree: string,
     family: string,
-  ): { runs: number; lastTokens: number; maxTokens: number } | null {
+  ): { runs: number; lastTokens: number; maxTokens: number; totalTokens: number } | null {
     return this.db
       .query(
-        "SELECT runs, last_tokens AS lastTokens, max_tokens AS maxTokens FROM command_stats WHERE worktree = ? AND family = ?",
+        "SELECT runs, last_tokens AS lastTokens, max_tokens AS maxTokens, total_tokens AS totalTokens FROM command_stats WHERE worktree = ? AND family = ?",
       )
-      .get(worktree, family) as { runs: number; lastTokens: number; maxTokens: number } | null;
+      .get(worktree, family) as {
+      runs: number;
+      lastTokens: number;
+      maxTokens: number;
+      totalTokens: number;
+    } | null;
   }
 
   // ------------------------------------------------------------- runs
@@ -679,6 +768,49 @@ export class GlobalStore {
 
   projectCount(): number {
     return (this.db.query("SELECT COUNT(*) AS n FROM projects").get() as { n: number }).n;
+  }
+
+  proxySummary(): {
+    calls: number;
+    inputTokens: number;
+    cacheRead: number;
+    cacheWrite: number;
+    outputTokens: number;
+    cacheHitRate: number;
+    tokensSaved: number;
+    cacheDeferred: number;
+    volatilePrefix: number;
+    dollars: number;
+  } {
+    const r = this.db
+      .query(
+        `SELECT COUNT(*) AS calls,
+           COALESCE(SUM(input_tokens), 0) AS inputTokens,
+           COALESCE(SUM(cache_read), 0) AS cacheRead,
+           COALESCE(SUM(cache_write), 0) AS cacheWrite,
+           COALESCE(SUM(output_tokens), 0) AS outputTokens,
+           COALESCE(SUM(tokens_saved), 0) AS tokensSaved,
+           COALESCE(SUM(cache_deferred), 0) AS cacheDeferred,
+           COALESCE(SUM(volatile_prefix), 0) AS volatilePrefix,
+           COALESCE(SUM(dollars), 0) AS dollars
+         FROM proxy_calls WHERE status = 200`,
+      )
+      .get() as {
+      calls: number;
+      inputTokens: number;
+      cacheRead: number;
+      cacheWrite: number;
+      outputTokens: number;
+      tokensSaved: number;
+      cacheDeferred: number;
+      volatilePrefix: number;
+      dollars: number;
+    };
+    const promptDenom = r.inputTokens + r.cacheRead + r.cacheWrite;
+    return {
+      ...r,
+      cacheHitRate: promptDenom > 0 ? Number((r.cacheRead / promptDenom).toFixed(4)) : 0,
+    };
   }
 
   close(): void {

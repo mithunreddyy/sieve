@@ -9,6 +9,8 @@
  * and the results of edit tools and of failed calls.
  */
 
+import { BlockIndex, countTokens, dedupRender } from "@sieve/core";
+
 // biome-ignore lint/suspicious/noExplicitAny: provider request bodies are open-ended JSON
 type Json = any;
 
@@ -53,7 +55,10 @@ function appendTerse(body: Json): void {
 /** What the transforms need from the archive. Implemented over a ProjectStore in the server. */
 export interface Archiver {
   /** Archive `text` and return a receipt for it, or null if a receipt would not be shorter. */
-  receipt(text: string, meta: { tool?: string; command?: string }): { text: string; id: string } | null;
+  receipt(
+    text: string,
+    meta: { tool?: string; command?: string; minReplaceBytes?: number },
+  ): { text: string; id: string } | null;
   /** Archive `text` and return its id. */
   archive(text: string): string;
 }
@@ -61,12 +66,29 @@ export interface Archiver {
 export interface Stats {
   trimmedBytes: number;
   folded: number;
+  deduped: number;
   archived: number;
   marksAdded: number;
+  /** Count of volatile prefix patterns (timestamps, UUIDs, request IDs) detected in system/tools. */
+  volatilePrefix: number;
+  /** Prefix compactions deferred because provider KV-cache rewrite penalty outweighed multi-turn savings. */
+  cacheDeferred: number;
+  /** Approximate net input tokens saved across schema trimming, folding, dedup, and archiving. */
+  tokensSaved: number;
   /** Full definitions of tools whose description was cut. */
   schemas: Array<{ name: string; definition: Json }>;
 }
-const fresh = (): Stats => ({ trimmedBytes: 0, folded: 0, archived: 0, marksAdded: 0, schemas: [] });
+const fresh = (): Stats => ({
+  trimmedBytes: 0,
+  folded: 0,
+  deduped: 0,
+  archived: 0,
+  marksAdded: 0,
+  volatilePrefix: 0,
+  cacheDeferred: 0,
+  tokensSaved: 0,
+  schemas: [],
+});
 
 const EDIT_TOOL =
   /^(edit|write|multiedit|notebookedit|apply_patch|str_replace\w*|create_file|replace\w*|insert\w*)$/i;
@@ -249,6 +271,43 @@ function openaiSlots(body: Json): Slot[] {
   return out;
 }
 
+function geminiSlots(body: Json): Slot[] {
+  const calls = new Map<string, { name: string; args: Json }>();
+  const out: Slot[] = [];
+  const contents: Json[] = Array.isArray(body.contents) ? body.contents : [];
+  contents.forEach((c, msg) => {
+    for (const p of Array.isArray(c?.parts) ? c.parts : []) {
+      const fc = p?.functionCall;
+      if (fc && typeof fc.name === "string") {
+        calls.set(fc.name, {
+          name: fc.name,
+          args: fc.args && typeof fc.args === "object" ? fc.args : {},
+        });
+      }
+      const fr = p?.functionResponse;
+      if (!fr || typeof fr !== "object") continue;
+      const call = typeof fr.name === "string" ? calls.get(fr.name) : undefined;
+      const resp = fr.response;
+      const key =
+        resp && typeof resp === "object"
+          ? (["output", "result", "content"].find((k) => typeof resp[k] === "string") ?? null)
+          : null;
+      if (typeof resp !== "string" && !key) continue;
+      out.push({
+        msg,
+        get: () => (typeof fr.response === "string" ? fr.response : fr.response[key!]),
+        set: (s) => {
+          if (typeof fr.response === "string") fr.response = s;
+          else fr.response[key!] = s;
+        },
+        tool: typeof fr.name === "string" ? fr.name : call?.name,
+        command: typeof call?.args?.command === "string" ? call.args.command : undefined,
+      });
+    }
+  });
+  return out;
+}
+
 function eligible(s: Slot): boolean {
   return !(s.tool && EDIT_TOOL.test(s.tool));
 }
@@ -276,6 +335,170 @@ function foldResults(slots: Slot[], a: Archiver, minBytes: number, st: Stats) {
 }
 
 /**
+ * KV-cache break-even test: mutating a message strictly before an active cache checkpoint forces
+ * cache-write recomputation (~0.25× write surcharge + lost hit on tail tokens) vs amortized 0.1×
+ * cached-read savings across `horizon` expected remaining turns.
+ */
+export function cacheBreakEven(recomputeTokens: number, savedTokens: number, horizon = 6): boolean {
+  if (recomputeTokens <= 0) return true;
+  return savedTokens * horizon * 0.1 > recomputeTokens * 0.25;
+}
+
+function latestCachedMsgIndex(body: Json): number {
+  const msgs: Json[] = Array.isArray(body.messages) ? body.messages : [];
+  let last = -1;
+  const hasMark = (x: Json): boolean => {
+    if (Array.isArray(x)) return x.some(hasMark);
+    if (x && typeof x === "object") {
+      if (x.cache_control) return true;
+      for (const k of Object.keys(x)) if (hasMark(x[k])) return true;
+    }
+    return false;
+  };
+  for (let i = 0; i < msgs.length; i++) if (hasMark(msgs[i])) last = i;
+  return last;
+}
+
+/**
+ * Progressive tiered compaction for older medium results (1.5 KB – foldResultBytes) outside
+ * the recent live window, stepped by `archiveStep` and gated by KV-cache break-even economics.
+ */
+function compactOlderResults(
+  body: Json,
+  slots: Slot[],
+  total: number,
+  window: number,
+  lim: ProxyLimits,
+  a: Archiver,
+  st: Stats,
+  msgCount: number,
+) {
+  if (!lim.foldHistory || lim.foldResultBytes > 65_536) return;
+  if (total <= window * Math.min(0.35, lim.archiveAt * 0.65)) return;
+  const cutoff = msgCount - lim.keepRecentMessages;
+  const minBytes = Math.min(lim.foldResultBytes, 1500);
+  const cands = slots.filter((s) => {
+    const t = s.get();
+    return (
+      t !== null &&
+      s.msg < cutoff &&
+      eligible(s) &&
+      Buffer.byteLength(t) >= minBytes &&
+      !RECEIPT.test(t) &&
+      !ARCHIVED.test(t)
+    );
+  });
+  if (!cands.length) return;
+
+  const cachedAt = latestCachedMsgIndex(body);
+  let active = cands;
+  if (cachedAt >= 0 && total <= window * lim.archiveAt) {
+    const msgs: Json[] = Array.isArray(body.messages) ? body.messages : [];
+    const prefixCands = cands.filter((s) => s.msg <= cachedAt);
+    if (prefixCands.length >= lim.archiveStep) {
+      const earliest = prefixCands[0]!.msg;
+      let recomputeTokens = 0;
+      for (let i = earliest + 1; i <= cachedAt && i < msgs.length; i++) {
+        recomputeTokens += approxTokens(JSON.stringify(msgs[i]));
+      }
+      const estSaved = prefixCands.reduce((n, s) => n + Math.floor(approxTokens(s.get() ?? "") * 0.55), 0);
+      if (!cacheBreakEven(recomputeTokens, estSaved)) {
+        st.cacheDeferred++;
+        active = cands.filter((s) => s.msg > cachedAt);
+      }
+    }
+  }
+
+  const stepN = Math.floor(active.length / lim.archiveStep) * lim.archiveStep;
+  for (const s of active.slice(0, stepN)) {
+    const text = s.get()!;
+    const r = a.receipt(text, {
+      ...(s.tool ? { tool: s.tool } : {}),
+      ...(s.command ? { command: s.command } : {}),
+      minReplaceBytes: minBytes - 1,
+    });
+    if (!r || countTokens(r.text) >= countTokens(text)) continue;
+    s.set(r.text);
+    st.folded++;
+  }
+}
+
+/**
+ * Cross-message block deduplication in chronological order: older results are indexed first
+ * and never mutated by newer ones, so the KV-cache prefix stays byte-identical across turns.
+ */
+function dedupHistory(slots: Slot[], a: Archiver, st: Stats) {
+  const idx = new BlockIndex();
+  for (const s of slots) {
+    const text = s.get();
+    if (!text || !eligible(s) || RECEIPT.test(text) || ARCHIVED.test(text)) continue;
+    const ls = text.split("\n");
+    if (ls.length < 8) continue;
+    const runs = idx.find(ls);
+    if (runs.length) {
+      const id = a.archive(text);
+      const rendered = dedupRender(ls, runs, id);
+      if (rendered.length < text.length * 0.9 && countTokens(rendered) < countTokens(text)) {
+        s.set(rendered);
+        st.deduped++;
+        continue;
+      }
+    }
+    idx.add(a.archive(text), ls);
+  }
+}
+
+const CONTEXT_BLOCK_RE = /<(document|documents|context|file|rag|retrieved)\b[\s\S]*?<\/\1>/gi;
+
+/** Compress embedded RAG/file context tags inside user messages while leaving instructions intact. */
+function foldUserContext(body: Json, a: Archiver, st: Stats) {
+  const compressText = (raw: string): string => {
+    if (raw.length < 6000 || RECEIPT.test(raw)) return raw;
+    let changed = false;
+    const replaced = raw.replace(CONTEXT_BLOCK_RE, (block, tag: string) => {
+      if (Buffer.byteLength(block) < 4096) return block;
+      const r = a.receipt(block, {});
+      if (!r || countTokens(r.text) >= countTokens(block)) return block;
+      changed = true;
+      st.folded++;
+      return `<${tag} compressed="true">\n${r.text}\n</${tag}>`;
+    });
+    return changed ? replaced : raw;
+  };
+  const msgs: Json[] = Array.isArray(body.messages) ? body.messages : [];
+  for (const m of msgs) {
+    if (m?.role !== "user") continue;
+    if (typeof m.content === "string") m.content = compressText(m.content);
+    else if (Array.isArray(m.content)) {
+      for (const b of m.content) {
+        if (b?.type === "text" && typeof b.text === "string") b.text = compressText(b.text);
+      }
+    }
+  }
+  const contents: Json[] = Array.isArray(body.contents) ? body.contents : [];
+  for (const c of contents) {
+    if (c?.role && c.role !== "user") continue;
+    for (const p of Array.isArray(c?.parts) ? c.parts : []) {
+      if (typeof p?.text === "string" && !p.functionResponse) p.text = compressText(p.text);
+    }
+  }
+}
+
+const VOLATILE_RE =
+  /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:request_id|trace_id|nonce)[=:]\s*\S+/gi;
+
+/** CacheAligner diagnostic: count volatile tokens in system/tools that can bust provider KV caches. */
+function detectVolatilePrefix(body: Json): number {
+  const s =
+    JSON.stringify({
+      system: body.system,
+      systemInstruction: body.systemInstruction,
+      tools: body.tools,
+    }) ?? "";
+  return s.match(VOLATILE_RE)?.length ?? 0;
+}
+
+/**
  * Past the threshold, archive old results in fixed steps: the oldest `k` results (k a multiple of
  * `step`) are replaced by one-line pointers. Because k only grows as history grows, the request
  * prefix changes once per step rather than on every turn, which keeps provider caches warm.
@@ -295,14 +518,17 @@ function archiveOld(
   if (need <= 0 && forceTokens <= 0) return;
   if (total <= lim.archiveAt * window && forceTokens <= 0) return;
   const cutoff = msgCount - lim.keepRecentMessages;
-  const cands = slots.filter(
-    (s) => s.msg < cutoff && eligible(s) && !ARCHIVED.test(s.get() ?? "") && (s.get()?.length ?? 0) > 400,
-  );
+  const cands = slots.filter((s) => {
+    const t = s.get();
+    if (!t || s.msg >= cutoff || !eligible(s) || ARCHIVED.test(t) || t.length <= 400) return false;
+    // Skip sparse/low-token items where the archive marker itself (~60 tokens) would cost more.
+    return approxTokens(t.replace(/\s+/g, " ").trim()) > 75;
+  });
   let saved = 0;
   let k = 0;
   while (k < cands.length && saved < need) {
     const text = cands[k]!.get() ?? "";
-    saved += approxTokens(text) - 60;
+    saved += Math.max(0, approxTokens(text) - 60);
     k++;
   }
   k = Math.min(cands.length, Math.ceil(k / lim.archiveStep) * lim.archiveStep);
@@ -310,9 +536,9 @@ function archiveOld(
     const text = s.get() ?? "";
     const id = RECEIPT.exec(text)?.[1] ?? a.archive(text);
     const first = text.replace(/\s+/g, " ").trim().slice(0, 100);
-    s.set(
-      `[sieve archived an older tool result (${text.length.toLocaleString("en-US")} characters): sieve_get {"id":"${id}"}] ${first}…`,
-    );
+    const replacement = `[sieve archived an older tool result (${text.length.toLocaleString("en-US")} characters): sieve_get {"id":"${id}"}] ${first}…`;
+    if (replacement.length >= text.length) continue;
+    s.set(replacement);
     st.archived++;
   }
 }
@@ -374,19 +600,17 @@ export function addCacheMarks(body: Json): number {
       added++;
     }
   }
-  // 3. the conversation so far (everything before the newest user turn)
+  // 3. the conversation so far (everything before the newest user turn; never mark thinking blocks)
   if (free > 0 && Array.isArray(body.messages) && body.messages.length >= 3) {
     const m = body.messages[body.messages.length - 2];
     if (m && Array.isArray(m.content) && m.content.length) {
-      const last = m.content[m.content.length - 1];
-      if (
-        last &&
-        typeof last === "object" &&
-        !last.cache_control &&
-        last.type !== "thinking" &&
-        last.type !== "redacted_thinking"
-      ) {
-        last.cache_control = mark;
+      const target = [...m.content]
+        .reverse()
+        .find(
+          (b: Json) => b && typeof b === "object" && b.type !== "thinking" && b.type !== "redacted_thinking",
+        );
+      if (target && !target.cache_control) {
+        target.cache_control = mark;
         free--;
         added++;
       }
@@ -408,9 +632,19 @@ export interface Transformed {
 
 function history(body: Json, slots: Slot[], lim: ProxyLimits, a: Archiver, st: Stats, force = 0) {
   const window = contextWindow(body.model);
-  if (lim.foldHistory) foldResults(slots, a, lim.foldResultBytes, st);
+  const n = Array.isArray(body.messages)
+    ? body.messages.length
+    : Array.isArray(body.contents)
+      ? body.contents.length
+      : 0;
+  if (lim.foldHistory) {
+    foldResults(slots, a, lim.foldResultBytes, st);
+    dedupHistory(slots, a, st);
+    foldUserContext(body, a, st);
+  }
+  const midTotal = approxTokens(JSON.stringify(body));
+  if (lim.foldHistory && !force) compactOlderResults(body, slots, midTotal, window, lim, a, st, n);
   const total = approxTokens(JSON.stringify(body));
-  const n = Array.isArray(body.messages) ? body.messages.length : 0;
   if (lim.foldHistory || force) archiveOld(slots, total, window, lim, a, st, force, n);
 }
 
@@ -421,10 +655,13 @@ export function transformAnthropic(
   opts: { force?: number } = {},
 ): Transformed {
   const body = structuredClone(input);
+  const before = approxTokens(JSON.stringify(body));
   const st = fresh();
   if (lim.trimTools) trimAnthropicTools(body, lim.trimDescriptionBytes, st);
   history(body, anthropicSlots(body), lim, a, st, opts.force ?? 0);
+  st.tokensSaved = Math.max(0, before - approxTokens(JSON.stringify(body)));
   if (lim.terse) appendTerse(body);
+  st.volatilePrefix = detectVolatilePrefix(body);
   if (lim.addCacheMarks) st.marksAdded = addCacheMarks(body);
   return { body, stats: st };
 }
@@ -436,16 +673,28 @@ export function transformOpenAI(
   opts: { force?: number } = {},
 ): Transformed {
   const body = structuredClone(input);
+  const before = approxTokens(JSON.stringify(body));
   const st = fresh();
   if (lim.trimTools) trimOpenAITools(body, lim.trimDescriptionBytes, st);
   history(body, openaiSlots(body), lim, a, st, opts.force ?? 0);
+  st.tokensSaved = Math.max(0, before - approxTokens(JSON.stringify(body)));
+  st.volatilePrefix = detectVolatilePrefix(body);
   return { body, stats: st };
 }
 
-export function transformGemini(input: Json, lim: ProxyLimits): Transformed {
+export function transformGemini(
+  input: Json,
+  lim: ProxyLimits,
+  a?: Archiver,
+  opts: { force?: number } = {},
+): Transformed {
   const body = structuredClone(input);
+  const before = approxTokens(JSON.stringify(body));
   const st = fresh();
   if (lim.trimTools) trimGeminiTools(body, lim.trimDescriptionBytes, st);
+  if (a) history(body, geminiSlots(body), lim, a, st, opts.force ?? 0);
+  st.tokensSaved = Math.max(0, before - approxTokens(JSON.stringify(body)));
+  st.volatilePrefix = detectVolatilePrefix(body);
   return { body, stats: st };
 }
 

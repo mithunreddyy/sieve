@@ -45,15 +45,20 @@ const { S, cap, term, replay, ide, notes, pipe, memory, skills, tools, at } = TL
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const prog = (t, a, b) => clamp((t - a) / (b - a));
 const lerp = (a, b, x) => a + (b - a) * x;
-const outExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
-const outCubic = (x) => 1 - Math.pow(1 - x, 3);
-const outQuint = (x) => 1 - Math.pow(1 - x, 5);
-const inCubic = (x) => x * x * x;
-const inOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
-const inOutQuart = (x) => (x < 0.5 ? 8 * x ** 4 : 1 - Math.pow(-2 * x + 2, 4) / 2);
-const outBack = (x, s = 1.5) => 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2);
+const outExpo = (x) => (x >= 1 ? 1 : 1 - 2 ** (-10 * x));
+const outCubic = (x) => 1 - (1 - x) ** 3;
+const outQuint = (x) => 1 - (1 - x) ** 5;
+const inOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
+const inOutQuart = (x) => (x < 0.5 ? 8 * x ** 4 : 1 - (-2 * x + 2) ** 4 / 2);
+const outBack = (x, s = 1.5) => 1 + (s + 1) * (x - 1) ** 3 + s * (x - 1) ** 2;
 const spring = (x) => (x >= 1 ? 1 : 1 - Math.exp(-6.5 * x) * Math.cos(9 * x));
-function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
 const fvs = (w, o = 32) => `"wght" ${w.toFixed(1)}, "opsz" ${o}`;
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -70,9 +75,9 @@ function el(tag, cls, parent, style) {
 // Kinetic text: each character rises out of a mask while its variable weight sweeps from thin to target.
 // Entrance = 0.45 s + 0.01 s per character (the formula check_holds.js lints). Options: cx/bw centre the box on x=cx.
 function kinetic(parent, lines, o) {
-  const box = el("div", "abs", parent, { left: (o.x ?? 0) + "px", top: o.y + "px", fontSize: o.size + "px", lineHeight: o.lh || 1.05, letterSpacing: (o.track ?? -0.025) + "em", color: o.color || "inherit", textAlign: o.align || "left", fontFamily: o.mono ? '"JBM", monospace' : "" });
-  if (o.align === "center" && o.cx != null) { box.style.left = o.cx - o.bw / 2 + "px"; box.style.width = o.bw + "px"; }
-  else if (o.align === "center") { box.style.left = "0px"; box.style.width = W + "px"; }
+  const box = el("div", "abs", parent, { left: `${o.x ?? 0}px`, top: `${o.y}px`, fontSize: `${o.size}px`, lineHeight: o.lh || 1.05, letterSpacing: `${o.track ?? -0.025}em`, color: o.color || "inherit", textAlign: o.align || "left", fontFamily: o.mono ? '"JBM", monospace' : "" });
+  if (o.align === "center" && o.cx != null) { box.style.left = `${o.cx - o.bw / 2}px`; box.style.width = `${o.bw}px`; }
+  else if (o.align === "center") { box.style.left = "0px"; box.style.width = `${W}px`; }
   const chars = [];
   let idx = 0;
   lines.forEach((ln) => {
@@ -116,7 +121,7 @@ function kinetic(parent, lines, o) {
 const K = (parent, id, lines, o) => kinetic(parent, lines, { t0: cap[id].t0, t1: cap[id].t1, ...o });
 
 function windowFrame(parent, x, y, w, h, title) {
-  const win = el("div", "win", parent, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+  const win = el("div", "win", parent, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
   const bar = el("div", "bar", win);
   el("i", "", bar); el("i", "", bar); el("i", "", bar);
   el("span", "", bar).textContent = title;
@@ -138,7 +143,7 @@ function makeLogo(parent, seed) {
     const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
     const g = document.createElementNS(SVGNS, "g");
     const path = document.createElementNS(SVGNS, "path");
-    path.setAttribute("d", d + "Z");
+    path.setAttribute("d", `${d}Z`);
     path.setAttribute("fill", "#E8561F"); path.setAttribute("stroke", "#E8561F");
     path.setAttribute("stroke-width", "5"); path.setAttribute("stroke-linejoin", "round");
     g.appendChild(path); svg.appendChild(g);
@@ -146,9 +151,11 @@ function makeLogo(parent, seed) {
     return { g, cx, cy, dist: Math.hypot(cx - 256, cy - 256), ang, far: 260 + r() * 340, rot: (r() - 0.5) * 220 };
   });
   cells.sort((a, b) => a.dist - b.dist || a.ang - b.ang);
-  cells.forEach((c, i) => (c.order = i));
+  cells.forEach((c, i) => {
+    c.order = i;
+  });
   return {
-    place(x, y, size) { Object.assign(svg.style, { left: x - size / 2 + "px", top: y - size / 2 + "px", width: size + "px", height: size + "px" }); },
+    place(x, y, size) { Object.assign(svg.style, { left: `${x - size / 2}px`, top: `${y - size / 2}px`, width: `${size}px`, height: `${size}px` }); },
     update(t, t0, span = 0.8, each = 0.04) {
       for (const c of cells) {
         const s0 = t0 + c.order * each * 0.7;
@@ -177,7 +184,7 @@ function Term(parent, key, y, rows) {
   const cfg = term[key];
   const h = 46 + 22 + rows * 42 + 24;
   const f = windowFrame(parent, 100, y, 1720, h, cfg.title);
-  const items = cfg.lines.map((l) => ({ l, e: el("div", "tline mono" + (l.cls ? " " + l.cls : ""), f.body, { top: 22 + l.row * 42 + "px" }) }));
+  const items = cfg.lines.map((l) => ({ l, e: el("div", `tline mono${l.cls ? ` ${l.cls}` : ""}`, f.body, { top: `${22 + l.row * 42}px` }) }));
   return {
     win: f.win,
     update(t) {
@@ -202,15 +209,14 @@ function Term(parent, key, y, rows) {
 const sceneA = el("div", "layer", root);
 const stage = el("div", "layer", root, { background: "var(--stage)" });
 const sc = {};
-for (let i = 2; i <= 14; i++) sc["S" + i] = el("div", "layer", stage);
+for (let i = 2; i <= 14; i++) sc[`S${i}`] = el("div", "layer", stage);
 const paperK = el("div", "layer", root, { background: "var(--paper)" });
 const sceneK = el("div", "layer", paperK);
 const updaters = {};
-Object.keys(S).forEach((k) => (updaters[k] = []));
+for (const k of Object.keys(S)) updaters[k] = [];
 const add = (k, u) => { const fn = typeof u === "function" ? u : u.update; updaters[k].push(fn); return u; };
 const CAPSZ = { size: 72, w0: 120, w1: 440, opsz: 28, track: -0.02, align: "center", color: "var(--text)" };
 const AUX = { size: 36, w0: 160, w1: 430, opsz: 24, track: -0.01, align: "center", color: "var(--dim)" };
-const T = (id, o) => cap[id].t0 + (o || 0);
 
 // ================= S1: the problem (paper) =================
 {
@@ -218,12 +224,12 @@ const T = (id, o) => cap[id].t0 + (o || 0);
   const rows = [];
   for (let i = 0; i < 5; i++) {
     const top = 250 + i * 86;
-    const lab = el("div", "abs mono", sceneA, { left: "1160px", top: top + 6 + "px", fontSize: "24px", color: "var(--ink-dim)" });
-    lab.textContent = "turn " + (i + 1);
+    const lab = el("div", "abs mono", sceneA, { left: "1160px", top: `${top + 6}px`, fontSize: "24px", color: "var(--ink-dim)" });
+    lab.textContent = `turn ${i + 1}`;
     const segs = [{ w: 150, c: "#CFC7BA" }, { w: 90, c: "#E8561F" }];
     for (let k = 0; k < i; k++) segs.push({ w: 56, c: "#CFC7BA" });
     let x = 1290;
-    const els = segs.map((s) => { const e = el("div", "abs", sceneA, { left: x + "px", top: top + "px", width: s.w + "px", height: "48px", background: s.c, borderRadius: "4px", transformOrigin: "left center" }); x += s.w + 6; return e; });
+    const els = segs.map((s) => { const e = el("div", "abs", sceneA, { left: `${x}px`, top: `${top}px`, width: `${s.w}px`, height: "48px", background: s.c, borderRadius: "4px", transformOrigin: "left center" }); x += s.w + 6; return e; });
     rows.push({ i, els, t0: 0.6 + i * 0.5 });
   }
   add("S1", (t) => {
@@ -240,14 +246,14 @@ const T = (id, o) => cap[id].t0 + (o || 0);
   const NW = 360, GAP = 90, X0 = 105, NY = 360, NH = 150;
   const nodeEls = pipe.nodes.map((n, i) => {
     const x = X0 + i * (NW + GAP);
-    const box = el("div", "abs", sc.S2, { left: x + "px", top: NY + "px", width: NW + "px", height: NH + "px", border: "1px solid " + (i === 1 || i === 2 ? "#4A433C" : "var(--rule)"), borderRadius: "14px", background: "var(--panel)" });
+    const box = el("div", "abs", sc.S2, { left: `${x}px`, top: `${NY}px`, width: `${NW}px`, height: `${NH}px`, border: `1px solid ${i === 1 || i === 2 ? "#4A433C" : "var(--rule)"}`, borderRadius: "14px", background: "var(--panel)" });
     const nm = el("div", "", box, { fontSize: "44px", color: "var(--hi)", textAlign: "center", marginTop: "34px", fontVariationSettings: fvs(560, 32), letterSpacing: "-0.02em" }); nm.textContent = n.name;
     const sb = el("div", "mono", box, { fontSize: "24px", color: "var(--dim)", textAlign: "center", marginTop: "10px" }); sb.textContent = n.sub;
     return { box, x, n };
   });
   const arrows = [0, 1, 2].map((i) => {
     const x = X0 + i * (NW + GAP) + NW;
-    return el("div", "abs", sc.S2, { left: x + 8 + "px", top: NY + NH / 2 - 1 + "px", width: GAP - 16 + "px", height: "2px", background: "var(--faint)", transformOrigin: "left center" });
+    return el("div", "abs", sc.S2, { left: `${x + 8}px`, top: `${NY + NH / 2 - 1}px`, width: `${GAP - 16}px`, height: "2px", background: "var(--faint)", transformOrigin: "left center" });
   });
   const sock = kinetic(sc.S2, ["unix socket"], { cx: X0 + 2 * (NW + GAP) - GAP / 2, bw: 300, align: "center", y: NY + NH + 24, size: 26, mono: true, t0: pipe.socket.t, t1: cap.S2.t1, color: "var(--dim)", track: 0 });
   add("S2", sock);
@@ -258,7 +264,7 @@ const T = (id, o) => cap[id].t0 + (o || 0);
     nodeEls.forEach(({ box, n }) => { const p = prog(t, n.t, n.t + 0.5); box.style.opacity = outCubic(prog(t, n.t, n.t + 0.2)).toFixed(3); box.style.transform = `translateY(${((1 - spring(p)) * 40).toFixed(1)}px)`; });
     arrows.forEach((a, i) => { a.style.transform = `scaleX(${outCubic(prog(t, pipe.nodes[i + 1].t - 0.1, pipe.nodes[i + 1].t + 0.35)).toFixed(3)})`; });
     // the big output travels tool -> hook -> daemon -> archive, then is swallowed
-    let tt = pipe.out.t0, pos = null;
+    let tt = pipe.out.t0;
     const stops = [cxOf(0), cxOf(1), cxOf(2), cxOf(3)];
     if (t >= tt) {
       let x = stops[0], vis = 1, sc2 = 1;
@@ -321,7 +327,7 @@ const T = (id, o) => cap[id].t0 + (o || 0);
   const k2 = K(sc.S4, "S4b", [[{ text: "Errors are ", w: 300 }, { text: "never cut.", w: 760, color: "var(--accent)" }]], { x: 180, y: 520, size: 140, w0: 100, w1: 300, opsz: 32, track: -0.035, color: "var(--text)", style: "wave" });
   add("S4", k2);
   const ul = el("div", "abs", sc.S4, { left: "184px", top: "700px", height: "6px", background: "var(--accent)", width: "0px", borderRadius: "3px" });
-  add("S4", (t) => { ul.style.width = (1010 * outExpo(prog(t, cap.S4b.t0 + 0.7, cap.S4b.t0 + 1.2))).toFixed(1) + "px"; ul.style.opacity = 1 - prog(t, cap.S4b.t1, cap.S4b.t1 + 0.2); });
+  add("S4", (t) => { ul.style.width = `${(1010 * outExpo(prog(t, cap.S4b.t0 + 0.7, cap.S4b.t0 + 1.2))).toFixed(1)}px`; ul.style.opacity = 1 - prog(t, cap.S4b.t1, cap.S4b.t1 + 0.2); });
 }
 
 // ================= S5: replay =================
@@ -330,14 +336,14 @@ const T = (id, o) => cap[id].t0 + (o || 0);
   const cmd = el("div", "tline mono hi", f.body, { top: "22px" });
   const rows = replay.rows.map((r, i) => {
     const top = 22 + (i + 2) * 42;
-    const name = el("div", "tline mono", f.body, { top: top + "px" }); name.textContent = r.name;
-    const nums = el("div", "tline mono", f.body, { top: top + "px", left: "530px", width: "280px", textAlign: "right" }); nums.textContent = `${r.from} → ${r.to}`;
-    const bar = el("div", "abs", f.body, { left: "850px", top: top + 12 + "px", height: "18px", background: "#8F877A", borderRadius: "2px", width: "0px" });
-    const pct = el("div", "tline mono hi", f.body, { top: top + "px", left: "1275px", width: "110px", textAlign: "right" }); pct.textContent = r.pct + "%";
-    const note = el("div", "tline mono", f.body, { top: top + "px", left: "1420px", fontSize: "24px", color: "var(--dim)" }); note.textContent = r.note || "";
+    const name = el("div", "tline mono", f.body, { top: `${top}px` }); name.textContent = r.name;
+    const nums = el("div", "tline mono", f.body, { top: `${top}px`, left: "530px", width: "280px", textAlign: "right" }); nums.textContent = `${r.from} → ${r.to}`;
+    const bar = el("div", "abs", f.body, { left: "850px", top: `${top + 12}px`, height: "18px", background: "#8F877A", borderRadius: "2px", width: "0px" });
+    const pct = el("div", "tline mono hi", f.body, { top: `${top}px`, left: "1275px", width: "110px", textAlign: "right" }); pct.textContent = `${r.pct}%`;
+    const note = el("div", "tline mono", f.body, { top: `${top}px`, left: "1420px", fontSize: "24px", color: "var(--dim)" }); note.textContent = r.note || "";
     return { r, name, nums, bar, pct, note };
   });
-  const total = el("div", "tline mono hi", f.body, { top: 22 + 10 * 42 + "px" });
+  const total = el("div", "tline mono hi", f.body, { top: `${22 + 10 * 42}px` });
   total.innerHTML = '35 real outputs · 49,865 → 23,366 tokens · <span class="acc">53% fewer</span>';
   add("S5", (t) => {
     const txt = replay.cmd.text;
@@ -346,23 +352,19 @@ const T = (id, o) => cap[id].t0 + (o || 0);
     for (const { r, name, nums, bar, pct, note } of rows) {
       const p = outCubic(prog(t, r.t, r.t + 0.22));
       for (const e of [name, nums, pct, note]) e.style.opacity = p.toFixed(3);
-      bar.style.width = (r.pct * 3.9 * outExpo(prog(t, r.t, r.t + 0.5))).toFixed(1) + "px";
+      bar.style.width = `${(r.pct * 3.9 * outExpo(prog(t, r.t, r.t + 0.5))).toFixed(1)}px`;
       bar.style.opacity = p.toFixed(3);
     }
     total.style.opacity = outCubic(prog(t, replay.total.t, replay.total.t + 0.25)).toFixed(3);
   });
   add("S5", K(sc.S5, "S5", [[{ text: "53%", color: "var(--accent)" }, { text: " fewer tokens." }]], { ...CAPSZ, y: 790, size: 96, style: "wave" }));
 }
-
-// ================= S6: live runs =================
-{
   add("S6", kinetic(sc.S6, [[{ text: "−7%", color: "var(--accent)" }]], { x: 180, y: 130, size: 330, t0: cap.S6a.t0 - 0.05, t1: cap.S6a.t1, w0: 140, w1: 700, track: -0.05, lh: 1, style: "wave" }));
   add("S6", K(sc.S6, "S6a", ["cost on held-out tasks"], { x: 1000, y: 250, size: 72, w0: 140, w1: 520, opsz: 28, track: -0.02, color: "var(--text)" }));
   add("S6", kinetic(sc.S6, [[{ text: "−33%", color: "var(--mid)" }]], { x: 180, y: 520, size: 150, t0: cap.S6b.t0 - 0.05, t1: cap.S6b.t1, w0: 140, w1: 380, track: -0.04, lh: 1 }));
   add("S6", K(sc.S6, "S6b", ["on tasks it was tuned on"], { x: 760, y: 568, size: 56, w0: 140, w1: 420, opsz: 28, track: -0.02, color: "var(--mid)" }));
   add("S6", K(sc.S6, "S6c", ["50 of 50 answers correct"], { x: 180, y: 770, size: 72, w0: 140, w1: 520, opsz: 28, track: -0.02, color: "var(--text)" }));
   add("S6", K(sc.S6, "S6d", ["Haiku, small runs"], { x: 184, y: 880, size: 32, mono: true, color: "var(--dim)", track: 0 }));
-}
 
 // ================= S7: notes =================
 {
@@ -370,7 +372,7 @@ const T = (id, o) => cap[id].t0 + (o || 0);
   let y = 90;
   notes.forEach((n, i) => {
     const h = 26 + 40 + n.lines.length * 38 + 28;
-    const card = el("div", "abs", sc.S7, { left: "180px", top: y + "px", width: "1560px", height: h + "px", background: "var(--panel-2)", border: "1px solid var(--rule)", borderRadius: "12px", padding: "20px 30px" });
+    const card = el("div", "abs", sc.S7, { left: "180px", top: `${y}px`, width: "1560px", height: `${h}px`, background: "var(--panel-2)", border: "1px solid var(--rule)", borderRadius: "12px", padding: "20px 30px" });
     const lab = el("div", "", card, { fontSize: "26px", color: "var(--dim)", marginBottom: "10px", fontVariationSettings: fvs(460, 22) }); lab.textContent = n.label;
     n.lines.forEach((ln, k) => { const d = el("div", "mono", card, { fontSize: "26px", lineHeight: "38px", whiteSpace: "pre", color: k === 0 ? "var(--hi)" : "var(--mid)" }); d.textContent = ln; });
     cards.push({ card, n, i });
@@ -386,20 +388,16 @@ const T = (id, o) => cap[id].t0 + (o || 0);
   });
   add("S7", K(sc.S7, "S7", ["Short notes, exact lines."], { ...CAPSZ, y: 800, style: "wave" }));
 }
-
-// ================= S8: reads =================
-{
   add("S8", Term(sc.S8, "S8", 110, 8));
   add("S8", K(sc.S8, "S8", ["Unchanged? It says so."], { ...CAPSZ, y: 640 }));
   add("S8", K(sc.S8, "S8a", ["Reruns: fixed, new, still failing."], { ...AUX, y: 770 }));
-}
 
 // ================= S9: IDE =================
 {
   const f = windowFrame(sc.S9, 100, 110, 1720, 650, "app · legacy1.py");
   const tree = el("div", "abs", f.body, { left: 0, top: 0, bottom: 0, width: "220px", borderRight: "1px solid var(--rule)", paddingTop: "18px" });
   [["app", 0, 0], ["legacy1.py", 1, 1], ["legacy2.py", 1, 0], ["legacy3.py", 1, 0], ["…", 1, 0]].forEach(([n, d, sel]) => {
-    const r = el("div", "mono", tree, { fontSize: "24px", lineHeight: "40px", paddingLeft: 18 + d * 20 + "px", color: sel ? "var(--hi)" : "var(--dim)", background: sel ? "#24201C" : "transparent", whiteSpace: "pre" }); r.textContent = n;
+    const r = el("div", "mono", tree, { fontSize: "24px", lineHeight: "40px", paddingLeft: `${18 + d * 20}px`, color: sel ? "var(--hi)" : "var(--dim)", background: sel ? "#24201C" : "transparent", whiteSpace: "pre" }); r.textContent = n;
   });
   const code = el("div", "abs mono", f.body, { left: "220px", top: 0, bottom: 0, width: "700px", paddingTop: "22px" });
   const CODE = ["import os, sys", "from typing import *", "def f1(x):", "    l = [1,2,3]", "    if x == None: return l", '    except_value = eval("x")', "    return except_value"];
@@ -440,7 +438,7 @@ const T = (id, o) => cap[id].t0 + (o || 0);
   add("S10", K(sc.S10, "S10a", ["macOS Seatbelt, Linux bubblewrap"], { ...AUX, y: 570 }));
   const cols = [{ id: "S10b", cx: 480, text: "Writes: project only", shape: "box" }, { id: "S10c", cx: 960, text: "Network: off", shape: "net" }, { id: "S10d", cx: 1440, text: "Credentials: unreadable", shape: "lock" }];
   cols.forEach((c) => {
-    const g = el("div", "abs", sc.S10, { left: c.cx - 40 + "px", top: "670px", width: "80px", height: "80px" });
+    const g = el("div", "abs", sc.S10, { left: `${c.cx - 40}px`, top: "670px", width: "80px", height: "80px" });
     const line = "3px solid var(--text)";
     if (c.shape === "box") { el("div", "abs", g, { inset: "4px", border: line, borderRadius: "10px" }); el("div", "abs", g, { left: "26px", top: "26px", width: "28px", height: "28px", background: "var(--text)", borderRadius: "4px" }); }
     if (c.shape === "net") { el("div", "abs", g, { inset: "4px", border: line, borderRadius: "50%" }); el("div", "abs", g, { left: "-4px", top: "38px", width: "88px", height: "3px", background: "var(--accent)", transform: "rotate(-45deg)", borderRadius: "2px" }); }
@@ -460,18 +458,18 @@ const T = (id, o) => cap[id].t0 + (o || 0);
   const BW = 190, BG = 70, BX = (W - (5 * BW + 4 * BG)) / 2, BY = 780;
   const blocks = [], links = [];
   for (let i = 0; i < 5; i++) {
-    const b = el("div", "abs mono", sc.S11, { left: BX + i * (BW + BG) + "px", top: BY + "px", width: BW + "px", height: "70px", border: "1px solid #4A433C", borderRadius: "10px", background: "var(--panel)", fontSize: "26px", color: "var(--mid)", display: "flex", alignItems: "center", justifyContent: "center" });
-    b.textContent = "row " + (i + 1);
+    const b = el("div", "abs mono", sc.S11, { left: `${BX + i * (BW + BG)}px`, top: `${BY}px`, width: `${BW}px`, height: "70px", border: "1px solid #4A433C", borderRadius: "10px", background: "var(--panel)", fontSize: "26px", color: "var(--mid)", display: "flex", alignItems: "center", justifyContent: "center" });
+    b.textContent = `row ${i + 1}`;
     blocks.push(b);
-    if (i < 4) links.push(el("div", "abs", sc.S11, { left: BX + i * (BW + BG) + BW + "px", top: BY + 34 + "px", width: BG + "px", height: "3px", background: "var(--faint)", transformOrigin: "left center" }));
+    if (i < 4) links.push(el("div", "abs", sc.S11, { left: `${BX + i * (BW + BG) + BW}px`, top: `${BY + 34}px`, width: `${BG}px`, height: "3px", background: "var(--faint)", transformOrigin: "left center" }));
   }
-  const sweep = el("div", "abs", sc.S11, { top: BY + 68 + "px", height: "4px", background: "var(--accent)", borderRadius: "2px", left: BX + "px", width: "0px" });
+  const sweep = el("div", "abs", sc.S11, { top: `${BY + 68}px`, height: "4px", background: "var(--accent)", borderRadius: "2px", left: `${BX}px`, width: "0px" });
   const t0 = cap.S11a.t0;
   add("S11", (t) => {
     blocks.forEach((b, i) => { const p = prog(t, t0 + i * 0.18, t0 + i * 0.18 + 0.35); b.style.opacity = p > 0 ? 1 : 0; b.style.transform = `translateY(${((1 - outBack(p, 1.6)) * 26).toFixed(1)}px)`; });
     links.forEach((l, i) => { l.style.transform = `scaleX(${outCubic(prog(t, t0 + i * 0.18 + 0.2, t0 + i * 0.18 + 0.45)).toFixed(3)})`; });
     const sp = prog(t, t0 + 1.2, t0 + 1.9);
-    sweep.style.width = (sp * (5 * BW + 4 * BG)).toFixed(1) + "px";
+    sweep.style.width = `${(sp * (5 * BW + 4 * BG)).toFixed(1)}px`;
     sweep.style.opacity = t > cap.S11a.t1 ? 0 : 1;
   });
 }
@@ -481,12 +479,12 @@ const T = (id, o) => cap[id].t0 + (o || 0);
   add("S12", K(sc.S12, "S12a", ["Facts with trust levels."], { x: 120, y: 90, size: 56, w0: 140, w1: 480, opsz: 28, track: -0.02, color: "var(--text)" }));
   const rects = memory.scopes.map((m, i) => {
     const inset = i * 46;
-    const r = el("div", "abs", sc.S12, { left: 120 + inset + "px", top: 210 + inset + "px", width: 800 - inset * 2 + "px", height: 520 - inset * 2 + "px", border: "2px solid " + (i === 3 ? "var(--accent)" : "#4A433C"), borderRadius: "18px" });
+    const r = el("div", "abs", sc.S12, { left: `${120 + inset}px`, top: `${210 + inset}px`, width: `${800 - inset * 2}px`, height: `${520 - inset * 2}px`, border: `2px solid ${i === 3 ? "var(--accent)" : "#4A433C"}`, borderRadius: "18px" });
     const lb = el("div", "mono", r, { position: "absolute", left: "18px", top: "10px", fontSize: "26px", color: i === 3 ? "var(--hi)" : "var(--mid)" }); lb.textContent = m.name;
     return { r, m };
   });
   const chips = memory.trust.map((m, i) => {
-    const e = el("div", "abs mono", sc.S12, { left: 120 + i * 262 + "px", top: "790px", padding: "10px 20px", border: "1px solid " + (i === 0 ? "var(--hi)" : "#4A433C"), borderRadius: "10px", fontSize: "26px", color: i === 0 ? "var(--hi)" : "var(--mid)" });
+    const e = el("div", "abs mono", sc.S12, { left: `${120 + i * 262}px`, top: "790px", padding: "10px 20px", border: `1px solid ${i === 0 ? "var(--hi)" : "#4A433C"}`, borderRadius: "10px", fontSize: "26px", color: i === 0 ? "var(--hi)" : "var(--mid)" });
     e.textContent = m.name;
     return { e, m };
   });
@@ -498,13 +496,15 @@ const T = (id, o) => cap[id].t0 + (o || 0);
   const spine = el("div", "abs", sc.S12, { left: "1010px", top: "250px", width: "3px", height: "0px", background: "var(--accent)", borderRadius: "2px" });
   const steps = skills.map((s, i) => {
     const top = 250 + i * 190;
-    const cmd = el("div", "abs mono", sc.S12, { left: "1040px", top: top + "px", fontSize: "26px", color: "var(--hi)", whiteSpace: "pre" }); cmd.textContent = s.cmd;
+    const cmd = el("div", "abs mono", sc.S12, { left: "1040px", top: `${top}px`, fontSize: "26px", color: "var(--hi)", whiteSpace: "pre" }); cmd.textContent = s.cmd;
     return { cmd, s, top };
   });
-  skills.forEach((s, i) => add("S12", K(sc.S12, s.id, [s.note], { x: 1040, y: 250 + i * 190 + 50, size: 52, w0: 140, w1: 420, opsz: 28, track: -0.02, color: i === 2 ? "var(--text)" : "var(--mid)" })));
+  skills.forEach((s, i) => {
+    add("S12", K(sc.S12, s.id, [s.note], { x: 1040, y: 250 + i * 190 + 50, size: 52, w0: 140, w1: 420, opsz: 28, track: -0.02, color: i === 2 ? "var(--text)" : "var(--mid)" }));
+  });
   add("S12", (t) => {
     steps.forEach(({ cmd, s }) => { const p = outCubic(prog(t, s.t - 0.05, s.t + 0.25)); cmd.style.opacity = p.toFixed(3); cmd.style.transform = `translateX(${((1 - p) * 20).toFixed(1)}px)`; });
-    spine.style.height = (lerp(0, 430, outCubic(prog(t, skills[0].t, skills[2].t + 0.3)))).toFixed(1) + "px";
+    spine.style.height = `${(lerp(0, 430, outCubic(prog(t, skills[0].t, skills[2].t + 0.3)))).toFixed(1)}px`;
   });
 }
 
@@ -514,7 +514,7 @@ const T = (id, o) => cap[id].t0 + (o || 0);
   add("S13", K(sc.S13, "S13a", ["Gemini CLI · Qwen Code · OpenCode · Cursor · Codex CLI · Copilot CLI · Zed · Kiro · Goose"], { ...AUX, y: 270, size: 30 }));
   const els = tools.map((tl, i) => {
     const col = i % 4, row = Math.floor(i / 4);
-    const e = el("div", "abs mono", sc.S13, { left: 150 + col * 440 + "px", top: 400 + row * 110 + "px", fontSize: "38px", color: "var(--hi)", whiteSpace: "pre" });
+    const e = el("div", "abs mono", sc.S13, { left: `${150 + col * 440}px`, top: `${400 + row * 110}px`, fontSize: "38px", color: "var(--hi)", whiteSpace: "pre" });
     e.textContent = tl.name;
     return { e, tl };
   });
@@ -526,9 +526,9 @@ const T = (id, o) => cap[id].t0 + (o || 0);
 {
   const cols = [{ id: "S14a", x: 90, cmd: "sieve dash", text: "Local dashboard." }, { id: "S14b", x: 680, cmd: "sieve proxy", text: "Opt-in gateway." }, { id: "S14c", x: 1270, cmd: "sieve sync", text: "Encrypted folder sync." }];
   cols.forEach((c) => {
-    const rule = el("div", "abs", sc.S14, { left: c.x + "px", top: "380px", width: "0px", height: "2px", background: "var(--faint)" });
-    const cm = el("div", "abs mono", sc.S14, { left: c.x + "px", top: "410px", fontSize: "38px", color: "var(--hi)" }); cm.textContent = c.cmd;
-    add("S14", (t) => { const p = outCubic(prog(t, cap[c.id].t0, cap[c.id].t0 + 0.4)); rule.style.width = (p * 540).toFixed(1) + "px"; cm.style.opacity = p.toFixed(3); });
+    const rule = el("div", "abs", sc.S14, { left: `${c.x}px`, top: "380px", width: "0px", height: "2px", background: "var(--faint)" });
+    const cm = el("div", "abs mono", sc.S14, { left: `${c.x}px`, top: "410px", fontSize: "38px", color: "var(--hi)" }); cm.textContent = c.cmd;
+    add("S14", (t) => { const p = outCubic(prog(t, cap[c.id].t0, cap[c.id].t0 + 0.4)); rule.style.width = `${(p * 540).toFixed(1)}px`; cm.style.opacity = p.toFixed(3); });
     add("S14", K(sc.S14, c.id, [c.text], { x: c.x, y: 490, size: 52, w0: 140, w1: 480, opsz: 28, track: -0.02, color: "var(--text)", style: "drop" }));
   });
   add("S14", K(sc.S14, "S14d", ["stats · export · import · service · upgrade · purge"], { x: 0, y: 760, size: 32, mono: true, align: "center", color: "var(--dim)", track: 0 }));
@@ -538,22 +538,20 @@ const T = (id, o) => cap[id].t0 + (o || 0);
 const logoK = makeLogo(sceneK, 3);
 const wordK = kinetic(sceneK, ["Sieve"], { x: 0, y: 0, size: 150, t0: at.wordK, t1: null, w0: 100, w1: 660, stagger: 0.05, dur: 0.8, track: -0.045, color: "var(--ink)" });
 let LK = null;
-{
   add("S15", K(sceneK, "S15a", ["Never blocks the agent. Nothing is lost."], { ...AUX, y: 560, size: 44, color: "var(--ink-dim)" }));
   add("S15", K(sceneK, "S15b", ["Network features are opt-in."], { ...AUX, y: 640, size: 44, color: "var(--ink-dim)" }));
   add("S15", K(sceneK, "S15c", ["github.com/mithunreddyy/sieve"], { x: 0, y: 740, size: 32, mono: true, align: "center", color: "var(--ink)", track: 0 }));
-}
 
 // ================= seek =================
 const vis = (e, v) => { e.style.visibility = v ? "visible" : "hidden"; };
-window.seek = function (t) {
+window.seek = (t) => {
   vis(sceneA, t < 4.6);
-  updaters.S1.forEach((u) => u(t));
+  for (const u of updaters.S1) u(t);
   const wp = inOutQuart(prog(t, at.wipeStage, at.wipeStage + 0.55));
   stage.style.transform = `translateY(${((1 - wp) * H).toFixed(2)}px)`;
   vis(stage, t >= at.wipeStage && t < at.wipePaper + 0.7);
   for (let n = 2; n <= 14; n++) {
-    const k = "S" + n, [s, e] = S[k];
+    const k = `S${n}`, [s, e] = S[k];
     const on = t >= s - 0.05 && t <= e + 0.05;
     vis(sc[k], on);
     if (!on) continue;
@@ -561,17 +559,17 @@ window.seek = function (t) {
     const o = inOutCubic(prog(t, e - 0.25, e));
     sc[k].style.opacity = (i * (1 - o)).toFixed(3);
     sc[k].style.transform = `translateY(${((1 - i) * 26 - o * 18).toFixed(1)}px)`;
-    updaters[k].forEach((u) => u(t));
+    for (const u of updaters[k]) u(t);
   }
   const wp2 = inOutQuart(prog(t, at.wipePaper, at.wipePaper + 0.6));
   paperK.style.transform = `translateY(${((1 - wp2) * H).toFixed(2)}px)`;
   vis(paperK, t >= at.wipePaper);
   if (t >= at.wipePaper) {
-    updaters.S15.forEach((u) => u(t));
+    for (const u of updaters.S15) u(t);
     logoK.place(LK.logoX, 380, 150);
     logoK.update(t, at.logoK, 0.8, 0.04);
-    wordK.box.style.left = LK.wordX + "px";
-    wordK.box.style.top = 380 - 150 * 0.62 + "px";
+    wordK.box.style.left = `${LK.wordX}px`;
+    wordK.box.style.top = `${380 - 150 * 0.62}px`;
     wordK.update(t);
   }
 };

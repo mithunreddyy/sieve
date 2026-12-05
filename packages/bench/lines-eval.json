@@ -1,0 +1,151 @@
+{
+  "note": "Query → answer-line cases for line ranking (ADR 0031). Queries are the task prompts and intents written before this evaluation: the paired live tasks (packages/bench/live, ADRs 0022-0025), the slice-1 replay tasks' Bash descriptions (src/tasks.ts), and the two held-out needles of ADR 0023 (core/test/match.test.ts). The held-out split was fixed before any scorer was tuned; it is run once per change. `target` is a substring of exactly one line of the output.",
+  "cases": [
+    {
+      "id": "live-tests",
+      "split": "dev",
+      "source": "live/tasks.json tests",
+      "make": ["make.py", "tests"],
+      "read": "out.txt",
+      "query": "Run ./run-tests.sh in this directory. Reply with only the name of the failing test file and the expected and received status codes.",
+      "target": "FAIL src/auth/token.test.ts"
+    },
+    {
+      "id": "live-grep",
+      "split": "dev",
+      "source": "live/tasks.json grep",
+      "make": ["make.py", "grep"],
+      "run": ["grep", "-rn", "rateLimitWindow", "src"],
+      "query": "Run: grep -rn rateLimitWindow src   Then reply with only the path of the file that DEFINES the function rateLimitWindow (not the files that import or call it).",
+      "target": "src/core/windows.ts:1:"
+    },
+    {
+      "id": "live-log",
+      "split": "dev",
+      "source": "live/tasks.json log",
+      "make": ["make.py", "log"],
+      "read": "server.log",
+      "query": "Run: cat server.log   Then reply with only the request id of the request that returned status 500.",
+      "target": "req=req-7f3a91"
+    },
+    {
+      "id": "live-json",
+      "split": "dev",
+      "source": "live/tasks.json json",
+      "make": ["make.py", "json"],
+      "read": "users.json",
+      "query": "Run ./api.sh (it prints a JSON list of users). Reply with only the email address of the user whose id is 137.",
+      "target": "maria.k.137@corp.example.com"
+    },
+    {
+      "id": "live-config",
+      "split": "dev",
+      "source": "live/tasks.json config",
+      "make": ["make.py", "config"],
+      "read": "settings.conf",
+      "query": "Run: cat settings.conf   Then reply with only the port number that the payments service listens on.",
+      "target": "PAYMENTS_SERVICE_PORT=8443"
+    },
+    {
+      "id": "live-migrate",
+      "split": "dev",
+      "source": "live/tasks.json migrate",
+      "make": ["make.py", "migrate"],
+      "read": "migrate.log",
+      "query": "Run: cat migrate.log   Then reply with only the name of the database constraint that made migration 20261112_add_index fail.",
+      "target": "20261112_add_index FAILED"
+    },
+    {
+      "id": "replay-tests",
+      "split": "dev",
+      "source": "src/tasks.ts fix-failing-test",
+      "replay": "fix-failing-test",
+      "query": "Run the tests and find the failure",
+      "target": "AssertionError: expected 90 to be 81"
+    },
+    {
+      "id": "replay-tsc",
+      "split": "dev",
+      "source": "src/tasks.ts debug-build",
+      "replay": "debug-build",
+      "query": "Type-check and find the error",
+      "target": "routes.ts(212,17): error TS2345"
+    },
+    {
+      "id": "replay-logs",
+      "split": "dev",
+      "source": "src/tasks.ts analyse-logs",
+      "replay": "analyse-logs",
+      "query": "Find the panic in the payments worker",
+      "target": "panic: nil pointer dereference in settleBatch"
+    },
+    {
+      "id": "replay-grep",
+      "split": "dev",
+      "source": "src/tasks.ts refactor-across-files",
+      "replay": "refactor-across-files",
+      "query": "Find where createLegacyClient is defined and used",
+      "target": "bootstrap.ts:12:export function createLegacyClient"
+    },
+    {
+      "id": "replay-web",
+      "split": "dev",
+      "source": "src/tasks.ts research-web",
+      "replay": "research-web",
+      "query": "What are the API rate limits",
+      "target": "900 requests per 15 minutes"
+    },
+    {
+      "id": "held-build",
+      "split": "heldout",
+      "source": "live/tasks_heldout.json build",
+      "make": ["make_heldout.py", "build"],
+      "read": "build.log",
+      "query": "Run ./build.sh. It fails with one error. Look at the source line the error points to and reply with only the full text of that source line.",
+      "target": "error: use of undeclared identifier 'retryBudget'"
+    },
+    {
+      "id": "held-correlate",
+      "split": "heldout",
+      "source": "live/tasks_heldout.json correlate",
+      "make": ["make_heldout.py", "correlate"],
+      "read": "api.log",
+      "query": "In api.log find the request that got status 502. Then find in worker.log which job handled that request. Reply with only the job id.",
+      "target": "status=502"
+    },
+    {
+      "id": "held-fixrerun",
+      "split": "heldout",
+      "source": "live/tasks_heldout.json fixrerun",
+      "make": ["make_heldout.py", "fixrerun"],
+      "run": ["sh", "test.sh"],
+      "query": "Run ./test.sh, fix the bug it reports in src/calc.ts, run ./test.sh again, and reply with only the number of tests that passed on the final run.",
+      "target": "FAIL src/calc.test.ts"
+    },
+    {
+      "id": "held-deps",
+      "split": "heldout",
+      "source": "live/tasks_heldout.json deps",
+      "make": ["make_heldout.py", "deps"],
+      "read": "deps.json",
+      "query": "In deps.json find the package that has a GPL-3.0 license. Then find which file under src imports it. Reply with only that file path.",
+      "target": "GPL-3.0"
+    },
+    {
+      "id": "held-config-words",
+      "split": "heldout",
+      "source": "core/test/match.test.ts held-out: a config value named in the question",
+      "inline": "config400",
+      "query": "what port does the payments service listen on?",
+      "target": "PAYMENTS_SERVICE_PORT=8443"
+    },
+    {
+      "id": "held-migration-id",
+      "split": "heldout",
+      "source": "core/test/match.test.ts held-out: a migration that failed, named by its id",
+      "inline": "migrate600",
+      "query": "why did the migration 20261112_add_index fail?",
+      "target": "20261112_add_index FAILED"
+    }
+  ]
+}

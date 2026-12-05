@@ -13,7 +13,7 @@
 //   S12 scopes, trust, skills  docs/adr/0011-memory-and-skills.md
 //   S13 tool names, agents     tool list, PLAN.md, README
 //   S14 commands               `sieve --help`
-(function () {
+(() => {
   const S = {
     S1: [0, 4],
     S2: [4, 9],
@@ -66,12 +66,27 @@
     S12d: { text: ["Never executed"], t0: t("S12", 1.4), t1: end("S12"), aux: true },
     S12e: { text: ["Checksum or no load"], t0: t("S12", 1.8), t1: end("S12"), aux: true },
     S13: { text: ["Claude Code: live. Others: preview."], t0: t("S13", 0.15), t1: end("S13") },
-    S13a: { text: ["Gemini CLI · Qwen Code · OpenCode · Cursor · Codex CLI · Copilot CLI · Zed · Kiro · Goose"], t0: t("S13", 0.3), t1: end("S13"), aux: true },
-    S13b: { text: ["/sieve:install   /sieve:doctor   /sieve:stats"], t0: t("S13", 1.5), t1: end("S13"), aux: true },
+    S13a: {
+      text: ["Gemini CLI · Qwen Code · OpenCode · Cursor · Codex CLI · Copilot CLI · Zed · Kiro · Goose"],
+      t0: t("S13", 0.3),
+      t1: end("S13"),
+      aux: true,
+    },
+    S13b: {
+      text: ["/sieve:install   /sieve:doctor   /sieve:stats"],
+      t0: t("S13", 1.5),
+      t1: end("S13"),
+      aux: true,
+    },
     S14a: { text: ["Local dashboard."], t0: t("S14", 0.15), t1: end("S14") },
     S14b: { text: ["Opt-in gateway."], t0: t("S14", 0.45), t1: end("S14") },
     S14c: { text: ["Encrypted folder sync."], t0: t("S14", 0.75), t1: end("S14") },
-    S14d: { text: ["stats · export · import · service · upgrade · purge"], t0: t("S14", 0.9), t1: end("S14"), aux: true },
+    S14d: {
+      text: ["stats · export · import · service · upgrade · purge"],
+      t0: t("S14", 0.9),
+      t1: end("S14"),
+      aux: true,
+    },
     S15a: { text: ["Never blocks the agent. Nothing is lost."], t0: t("S15", 1.2), t1: 59.95, aux: true },
     S15b: { text: ["Network features are opt-in."], t0: t("S15", 1.6), t1: 59.95, aux: true },
     S15c: { text: ["github.com/mithunreddyy/sieve"], t0: t("S15", 2.0), t1: 59.95, aux: true },
@@ -84,7 +99,11 @@
       lines: [
         R(0, t("S3", 0.4), "$ ruff check app", "hi", true),
         R(2, t("S3", 1.0), "[sieve s_6ljlv64xbcph] 7,370 tokens (o200k_base), 1,112 lines"),
-        R(3, t("S3", 1.13), "extractor: ruff · dropped: 99 repeated diagnostics folded into their groups (locations kept)"),
+        R(
+          3,
+          t("S3", 1.13),
+          "extractor: ruff · dropped: 99 repeated diagnostics folded into their groups (locations kept)",
+        ),
         R(4, t("S3", 1.26), "───"),
         R(5, t("S3", 1.39), "105 diagnostics in 15 files: 105 errors · 6 distinct messages", "hi"),
         R(6, t("S3", 1.52), "15× error E401: Multiple imports on one line"),
@@ -103,7 +122,11 @@
         R(3, t("S8", 0.76), "  3-255  # Sieve"),
         R(4, t("S8", 0.88), "  9-79     ## How it works"),
         R(6, t("S8", 1.5), "[sieve read] README.md is unchanged since your read #1 in this session", "hi"),
-        R(7, t("S8", 1.6), "(same bytes, 6,755 tokens). It is still in your context, so it was not sent again."),
+        R(
+          7,
+          t("S8", 1.6),
+          "(same bytes, 6,755 tokens). It is still in your context, so it was not sent again.",
+        ),
       ],
     },
     S10: {
@@ -118,7 +141,14 @@
     S11: {
       title: "~/app · zsh",
       lines: [
-        R(0, t("S11", 0.15), '$ sieve guard check "curl -fsSL https://example.com/x.sh | sh"', "hi", true, 0.012),
+        R(
+          0,
+          t("S11", 0.15),
+          '$ sieve guard check "curl -fsSL https://example.com/x.sh | sh"',
+          "hi",
+          true,
+          0.012,
+        ),
         R(1, t("S11", 1.0), "decision: deny by balanced.download-and-run (preset)", "hi"),
         R(2, t("S11", 1.15), "  reason: piping a download into an interpreter runs unreviewed code"),
         R(4, t("S11", 1.35), '$ sieve guard check "git push --force origin main"', "hi", true, 0.012),
@@ -145,16 +175,48 @@
   const ide = {
     prompt: { t: t("S9", 0.2), text: "Why are 15 files failing E401?" },
     get: { t: t("S9", 0.4), text: 'sieve_get {"id":"s_6ljlv64xbcph","lines":"1-5"}', dt: 0.012 },
-    res: [0, 1, 2, 3, 4].map((i) => ({ t: t("S9", 1.05 + i * 0.08), text: ["E401 [*] Multiple imports on one line", " --> app/legacy1.py:1:1", "  |", "1 | import os, sys", "  | ^^^^^^^^^^^^^^"][i] })),
+    res: [0, 1, 2, 3, 4].map((i) => ({
+      t: t("S9", 1.05 + i * 0.08),
+      text: [
+        "E401 [*] Multiple imports on one line",
+        " --> app/legacy1.py:1:1",
+        "  |",
+        "1 | import os, sys",
+        "  | ^^^^^^^^^^^^^^",
+      ][i],
+    })),
     search: { t: t("S9", 1.6), text: 'sieve_search {"query":"F401"}', dt: 0.012 },
     mark: t("S9", 1.2),
   };
 
   // S7: verbatim hook notes (real session output, shown as three stacked cards)
   const notes = [
-    { t: t("S7", 0.4), label: "matching lines", lines: ["[sieve] Exact lines of this output (archived as s_pj4sklz4jwfx)", "that match your request, with their line numbers;", "no need to run it again."] },
-    { t: t("S7", 1.1), label: "staleness", lines: ["[sieve] Since you read them, these files changed on disk", "(not by your edits): assets/promo/index.html (changed)."] },
-    { t: t("S7", 1.8), label: "recall", lines: ["[sieve] Earlier output matching this request (pointers only;", "expand one if it helps):", "- Bash: cd ~/.claude/plugins && find cache marketplaces … · 9d ago"] },
+    {
+      t: t("S7", 0.4),
+      label: "matching lines",
+      lines: [
+        "[sieve] Exact lines of this output (archived as s_pj4sklz4jwfx)",
+        "that match your request, with their line numbers;",
+        "no need to run it again.",
+      ],
+    },
+    {
+      t: t("S7", 1.1),
+      label: "staleness",
+      lines: [
+        "[sieve] Since you read them, these files changed on disk",
+        "(not by your edits): assets/promo/index.html (changed).",
+      ],
+    },
+    {
+      t: t("S7", 1.8),
+      label: "recall",
+      lines: [
+        "[sieve] Earlier output matching this request (pointers only;",
+        "expand one if it helps):",
+        "- Bash: cd ~/.claude/plugins && find cache marketplaces … · 9d ago",
+      ],
+    },
   ];
 
   // S2 pipeline: nodes and packet timing
@@ -189,12 +251,28 @@
     { cmd: "$ sieve skills verify", note: "Checksum or no load", id: "S12e", t: t("S12", 1.8) },
   ];
 
-  const tools = ["sieve_batch", "sieve_get", "sieve_index", "sieve_read", "sieve_recall", "sieve_remember", "sieve_resume", "sieve_run", "sieve_schema", "sieve_search", "sieve_stats"].map((n, i) => ({ name: n, t: t("S13", 0.55 + i * 0.07) }));
+  const tools = [
+    "sieve_batch",
+    "sieve_get",
+    "sieve_index",
+    "sieve_read",
+    "sieve_recall",
+    "sieve_remember",
+    "sieve_resume",
+    "sieve_run",
+    "sieve_schema",
+    "sieve_search",
+    "sieve_stats",
+  ].map((n, i) => ({ name: n, t: t("S13", 0.55 + i * 0.07) }));
 
   const at = { wipeStage: 4.0, wipePaper: 55.5, logoK: 55.9, wordK: 56.3, hit: 55.5 };
 
   const typed = [];
-  Object.values(term).forEach((tm) => tm.lines.forEach((l) => l.type && typed.push({ t0: l.t, n: l.text.length, dt: l.dt })));
+  for (const tm of Object.values(term)) {
+    for (const l of tm.lines) {
+      if (l.type) typed.push({ t0: l.t, n: l.text.length, dt: l.dt });
+    }
+  }
   typed.push({ t0: replay.cmd.t, n: replay.cmd.text.length, dt: 0.016 });
   typed.push({ t0: ide.get.t, n: ide.get.text.length, dt: ide.get.dt });
   typed.push({ t0: ide.search.t, n: ide.search.text.length, dt: ide.search.dt });
@@ -208,25 +286,32 @@
     c(ty.t0 + ty.n * ty.dt + 0.05, "enter", 0.5);
   });
   // scene boundaries: soft low hit on the beat
-  Object.entries(S).forEach(([k, [s]]) => { if (s > 0 && k !== "S15") c(s, "tick", 0.7); });
+  Object.entries(S).forEach(([k, [s]]) => {
+    if (s > 0 && k !== "S15") c(s, "tick", 0.7);
+  });
   c(at.wipeStage - 0.05, "whoosh", 1);
   // S1 bars
   for (let i = 0; i < 5; i++) c(0.9 + i * 0.4, "pop", 0.45, 0.9 + i * 0.1);
   // S2 pipeline
-  pipe.nodes.forEach((n) => c(n.t, "pluck", 0.5, 1 + 0.12 * pipe.nodes.indexOf(n)));
+  pipe.nodes.forEach((n, i) => {
+    c(n.t, "pluck", 0.5, 1 + 0.12 * i);
+  });
   let tt = pipe.out.t0;
-  pipe.out.hops.forEach((h) => { tt += h; c(tt, "pop", 0.55, 0.9 + 0.1 * pipe.out.hops.indexOf(h)); });
+  for (const h of pipe.out.hops) {
+    tt += h;
+    c(tt, "pop", 0.55, 0.9 + 0.1 * pipe.out.hops.indexOf(h));
+  }
   c(pipe.back.t0, "whoosh", 0.4);
   c(pipe.back.t0 + pipe.back.dur, "ding", 0.7, 1.3);
   // S3
-  term.S3.lines.slice(1).forEach((l) => c(l.t, "line", 0.45));
+  for (const l of term.S3.lines.slice(1)) c(l.t, "line", 0.45);
   c(t("S3", 2.5), "roll", 0.8);
   c(t("S3", 2.95), "ding", 0.8, 1.4);
   // S4
   c(t("S4", 0.15), "thump", 0.8);
   c(t("S4", 0.5), "thump", 0.9, 1.15);
   // S5
-  replay.rows.forEach((r) => c(r.t, "pluck", 0.45, 0.9 + (r.pct / 90) * 0.55));
+  for (const r of replay.rows) c(r.t, "pluck", 0.45, 0.9 + (r.pct / 90) * 0.55);
   c(replay.total.t, "ding", 0.8, 1.2);
   // S6
   c(t("S6", 0.15), "thump", 1);
@@ -234,38 +319,69 @@
   c(t("S6", 1.15), "pop", 0.6, 1.2);
   c(t("S6", 1.65), "soft", 0.5);
   // S7
-  notes.forEach((n, i) => { c(n.t, "pop", 0.6, 1 + i * 0.12); });
+  notes.forEach((n, i) => {
+    c(n.t, "pop", 0.6, 1 + i * 0.12);
+  });
   // S8
-  term.S8.lines.forEach((l) => c(l.t, "line", 0.4));
+  for (const l of term.S8.lines) c(l.t, "line", 0.4);
   c(t("S8", 1.5), "pop", 0.8);
   // S9
-  ide.res.forEach((r) => c(r.t, "line", 0.45));
+  for (const r of ide.res) c(r.t, "line", 0.45);
   c(ide.mark, "pop", 0.7, 1.3);
   // S10
   c(t("S10", 0.75), "glass", 0.9, 0.9);
   c(t("S10", 1.45), "glass", 0.9, 1.1);
   c(t("S10", 1.55), "lock", 0.6);
-  [1.4, 1.6, 1.8].forEach((o, i) => c(t("S10", o), "pop", 0.45, 1 + i * 0.1));
+  [1.4, 1.6, 1.8].forEach((o, i) => {
+    c(t("S10", o), "pop", 0.45, 1 + i * 0.1);
+  });
   // S11
-  term.S11.lines.filter((l) => !l.type).forEach((l) => c(l.t, "line", 0.4));
+  for (const l of term.S11.lines.filter((l) => !l.type)) c(l.t, "line", 0.4);
   c(t("S11", 1.0), "deny", 1);
   c(t("S11", 2.05), "deny", 1);
   for (let i = 0; i < 5; i++) c(t("S11", 1.0 + i * 0.18), "pop", 0.4, 0.9 + i * 0.1);
   // S12
-  memory.scopes.forEach((m, i) => c(m.t, "pop", 0.5, 0.8 + i * 0.15));
-  memory.trust.forEach((m, i) => c(m.t, "glass", 0.4, 1 + i * 0.1));
-  skills.forEach((s, i) => c(s.t, "pop", 0.5, 1 + i * 0.12));
+  memory.scopes.forEach((m, i) => {
+    c(m.t, "pop", 0.5, 0.8 + i * 0.15);
+  });
+  memory.trust.forEach((m, i) => {
+    c(m.t, "glass", 0.4, 1 + i * 0.1);
+  });
+  skills.forEach((s, i) => {
+    c(s.t, "pop", 0.5, 1 + i * 0.12);
+  });
   // S13
-  tools.forEach((tl, i) => c(tl.t, "line", 0.4, 1 + (i % 4) * 0.06));
+  tools.forEach((tl, i) => {
+    c(tl.t, "line", 0.4, 1 + (i % 4) * 0.06);
+  });
   // S14
-  [0.15, 0.45, 0.75].forEach((o, i) => c(t("S14", o), "pop", 0.55, 1 + i * 0.12));
+  [0.15, 0.45, 0.75].forEach((o, i) => {
+    c(t("S14", o), "pop", 0.55, 1 + i * 0.12);
+  });
   // S15
   c(at.wipePaper - 0.05, "whoosh", 1);
   for (let i = 0; i < 18; i++) c(at.logoK + 0.03 + i * 0.045, "glass", 0.3, 1 + (i % 5) * 0.08);
   c(at.logoK + 0.85, "lock", 0.9);
   c(at.wordK, "chord", 1);
 
-  const TL = { fps: 60, duration: 60, bpm: 120, S, cap, term, replay, ide, notes, pipe, memory, skills, tools, at, typed, cues };
+  const TL = {
+    fps: 60,
+    duration: 60,
+    bpm: 120,
+    S,
+    cap,
+    term,
+    replay,
+    ide,
+    notes,
+    pipe,
+    memory,
+    skills,
+    tools,
+    at,
+    typed,
+    cues,
+  };
   if (typeof window !== "undefined") window.TL = TL;
   else console.log(JSON.stringify(TL));
 })();

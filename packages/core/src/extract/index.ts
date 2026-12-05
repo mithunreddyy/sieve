@@ -1,16 +1,20 @@
 import { isErrorLine } from "../errors.ts";
 import { byteLength } from "../text.ts";
+import { code } from "./code.ts";
 import { DIAGNOSTIC_EXTRACTORS } from "./diagnostics.ts";
 import { GIT_EXTRACTORS } from "./git.ts";
 import { html } from "./html.ts";
 import { json } from "./json.ts";
 import { logs } from "./logs.ts";
 import { pkg } from "./packages.ts";
+import { prose } from "./prose.ts";
 import { repeats } from "./repeats.ts";
 import { searchResults } from "./search.ts";
+import { table } from "./table.ts";
 import { TEST_EXTRACTORS } from "./tests.ts";
 import type { ExtractInput, Extraction, Extractor } from "./types.ts";
 
+export { compressCode } from "./code.ts";
 export { htmlToMarkdown } from "./html.ts";
 export type { ExtractInput, Extraction, Extractor } from "./types.ts";
 
@@ -24,7 +28,10 @@ export const EXTRACTORS: Extractor[] = [
   html,
   searchResults,
   logs,
-  repeats, // last: only when nothing format-aware claims the output
+  table,
+  code,
+  repeats,
+  prose, // last: structured Markdown / RAG chunks / documentation when nothing more specific applies
 ];
 
 /** Below this confidence an extractor is not used. */
@@ -38,6 +45,12 @@ export function candidates(input: ExtractInput): Array<{ ex: Extractor; score: n
     .map(({ ex, score }) => ({ ex, score }));
 }
 
+function scaledBudget(base: number, extractorId: string, scales?: Readonly<Record<string, number>>): number {
+  const raw = scales?.[extractorId];
+  if (raw === undefined || !Number.isFinite(raw)) return base;
+  return Math.round(base * Math.min(3, Math.max(0.5, raw)));
+}
+
 /**
  * Run the best extractor that parses the input. If its body is over budget it is cut at a
  * whole line, except that bodies with kept failures may grow to 3× the budget, and any
@@ -45,9 +58,10 @@ export function candidates(input: ExtractInput): Array<{ ex: Extractor; score: n
  */
 export function runExtractors(input: ExtractInput): Extraction | null {
   for (const { ex } of candidates(input)) {
-    const r = ex.extract(input);
+    const exBudget = scaledBudget(input.budget, ex.id, input.budgetScales);
+    const r = ex.extract(exBudget === input.budget ? input : { ...input, budget: exBudget });
     if (!r?.body.trim()) continue;
-    const limit = r.keptVerbatim ? input.budget * 3 : input.budget;
+    const limit = r.keptVerbatim ? exBudget * 3 : exBudget;
     if (byteLength(r.body) <= limit) return r;
     const ls = r.body.split("\n");
     const keep: string[] = [];

@@ -10,7 +10,7 @@
 //   G  read messages           README.md first-read note (real hook output) + decideRead()
 //   H  masking                 maskSecrets() on strings built from pieces
 //   I,J                        command names from `sieve --help`; scopes, trust levels, MCP tool count from ADR 0011/0012
-(function () {
+(() => {
   const S = {
     A: [0.0, 2.9],
     B: [2.6, 5.4],
@@ -58,7 +58,11 @@
       lines: [
         R(0, 2.95, "$ ruff check app", "hi", true),
         R(2, 3.45, "[sieve s_6ljlv64xbcph] 7,370 tokens (o200k_base), 1,112 lines"),
-        R(3, 3.58, "extractor: ruff · dropped: 99 repeated diagnostics folded into their groups (locations kept)"),
+        R(
+          3,
+          3.58,
+          "extractor: ruff · dropped: 99 repeated diagnostics folded into their groups (locations kept)",
+        ),
         R(4, 3.71, "───"),
         R(5, 3.84, "105 diagnostics in 15 files: 105 errors · 6 distinct messages", "hi"),
         R(6, 3.97, "15× error E401: Multiple imports on one line"),
@@ -145,7 +149,12 @@
 
   const reach = [
     { t: 24.45, text: "Claude Code: live. Others: preview.", size: 52, cls: "hi" },
-    { t: 24.62, text: "Gemini CLI · Qwen Code · OpenCode · Cursor · Codex CLI · Copilot CLI · Zed · Kiro · Goose", size: 30, cls: "sub" },
+    {
+      t: 24.62,
+      text: "Gemini CLI · Qwen Code · OpenCode · Cursor · Codex CLI · Copilot CLI · Zed · Kiro · Goose",
+      size: 30,
+      cls: "sub",
+    },
     { t: 24.85, text: "11 MCP tools", size: 52, cls: "hi" },
     { t: 25.05, text: "/sieve:install   /sieve:doctor   /sieve:stats", size: 32, cls: "mono" },
     { t: 25.25, text: "sieve dash · sieve tui", size: 52, cls: "hi" },
@@ -157,7 +166,11 @@
   const at = { wipeStage: 2.6, wipePaper: 26.9, logoK: 27.3, wordK: 27.75 };
 
   const typed = [];
-  Object.values(term).forEach((tm) => tm.lines.forEach((l) => l.type && typed.push({ t0: l.t, n: l.text.length })));
+  for (const tm of Object.values(term)) {
+    for (const l of tm.lines) {
+      if (l.type) typed.push({ t0: l.t, n: l.text.length });
+    }
+  }
   typed.push({ t0: replay.cmd.t, n: replay.cmd.text.length });
   typed.push({ t0: ide.get.t, n: ide.get.text.length, dt: ide.get.dt });
   typed.push({ t0: ide.search.t, n: ide.search.text.length, dt: ide.search.dt });
@@ -172,28 +185,30 @@
     for (let i = 0; i < ty.n; i += 2) c(ty.t0 + i * dt, "key", 0.5);
     c(ty.t0 + ty.n * dt + 0.05, "enter", 0.55);
   });
-  term.B.lines.slice(1).forEach((l) => c(l.t, "line", 0.5));
+  for (const l of term.B.lines.slice(1)) c(l.t, "line", 0.5);
   c(4.55, "roll", 0.8);
   c(4.95, "ding", 0.7, 1.4);
-  replay.rows.forEach((r) => c(r.t, "pluck", 0.5, 0.9 + (r.pct / 90) * 0.55));
+  for (const r of replay.rows) c(r.t, "pluck", 0.5, 0.9 + (r.pct / 90) * 0.55);
   c(replay.total.t, "ding", 0.8, 1.2);
   c(7.5, "thump", 0.9);
   c(8.05, "pop", 0.6);
   c(8.5, "pop", 0.6, 1.2);
   c(9.05, "soft", 0.5);
-  term.E.lines.slice(1).forEach((l) => c(l.t, "line", 0.45));
+  for (const l of term.E.lines.slice(1)) c(l.t, "line", 0.45);
   c(12.7, "deny", 1);
   c(13.9, "soft", 0.4);
   c(14.0, "pop", 0.5);
-  ide.res.forEach((r) => c(r.t, "line", 0.5));
+  for (const r of ide.res) c(r.t, "line", 0.5);
   c(ide.mark, "pop", 0.7, 1.3);
-  term.G.lines.forEach((l) => c(l.t, "line", 0.45));
+  for (const l of term.G.lines) c(l.t, "line", 0.45);
   c(17.8, "pop", 0.8);
   c(20.25, "glass", 0.9, 0.9);
   c(20.95, "glass", 0.9, 1.1);
   c(21.05, "lock", 0.6);
   c(23.3, "soft", 0.4);
-  reach.forEach((r, i) => c(r.t, "line", 0.5, 1 + i * 0.04));
+  reach.forEach((r, i) => {
+    c(r.t, "line", 0.5, 1 + i * 0.04);
+  });
   c(at.wipePaper - 0.05, "whoosh", 1);
   for (let i = 0; i < 18; i++) c(at.logoK + 0.03 + i * 0.045, "glass", 0.3, 1 + (i % 5) * 0.08);
   c(at.logoK + 0.85, "lock", 0.9);

@@ -1,6 +1,9 @@
 import {
   decideRead,
+  type ExternalRef,
+  externalSymbolCandidates,
   formatInt,
+  intentRanges,
   type OutlineSymbol,
   type ProjectRef,
   type ProjectStore,
@@ -85,6 +88,20 @@ function decide(
   const symbols = big ? (preParsed ?? symbolsOf(store, ref.worktree, f)) : null;
   const knowsIt = last && (last.kind === "full" || last.kind === "edit");
   if (big && symbols === null && f.row.lang && f.row.lang !== "markdown" && !knowsIt) return null;
+  let externalRefs: ExternalRef[] | undefined;
+  if (big && symbols?.length && prompt) {
+    const fileLines = f.text.split("\n");
+    const ranges = intentRanges(fileLines, symbols, prompt);
+    const candNames = externalSymbolCandidates(fileLines, symbols, ranges);
+    if (candNames.length) {
+      const exact = new Set(candNames.map((n) => n.toLowerCase()));
+      const hits = store
+        .findSymbols(ref.worktree, candNames, 8)
+        .filter((s) => s.path !== f.rel && exact.has(s.name.toLowerCase()))
+        .slice(0, 3);
+      if (hits.length) externalRefs = hits;
+    }
+  }
   return decideRead({
     path: f.rel,
     // The archived earlier version has its secrets masked; compare like with like, or every
@@ -95,6 +112,7 @@ function decide(
     last,
     lastText,
     symbols,
+    ...(externalRefs ? { externalRefs } : {}),
     ...(prompt ? { intent: prompt } : {}),
     outlineAboveBytes: ctx.config.reads.outline_above_kb * 1024,
     again: hints.again,

@@ -75,6 +75,8 @@ describe("collecting", () => {
     expect(s.totals).toMatchObject({ folds: 2, tokensIn: 6000, tokensOut: 500, saved: 5500, savedPct: 92 });
     expect(s.dollars).toEqual({ saved: 0.02, perMillionInput: 3 });
     expect(s.cacheHitRate).toBe(0.8); // 800 read of 1000 input-side tokens
+    expect(s.expansion).toMatchObject({ folds: 2, expanded: 0, rate: 0, wilsonUpper95: expect.any(Number) });
+    expect(s.proxyDetails).toEqual({ deduped: 0, cacheDeferred: 0, volatilePrefix: 0, tokensSaved: 0 });
     expect(s.proxy).toEqual({
       calls: 1,
       trimmedBytes: 3000,
@@ -165,6 +167,8 @@ describe("the web server", () => {
   test("the page loads nothing from outside and builds its tables from escaped text", () => {
     expect(PAGE).not.toMatch(/https?:\/\//);
     expect(PAGE).toContain("const esc=");
+    expect(PAGE).toContain("expansion tax");
+    expect(PAGE).toContain("proxy tokens compressed");
     expect(PAGE).not.toContain("eval(");
   });
 });

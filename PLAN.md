@@ -82,6 +82,8 @@ Each slice is a vertical slice: it ships working and tested before the next star
 
 **Added 2026-12-05 (ADR 0027):** the JSON extractor selects array items by error, tool-call term, outlier and diversity instead of position (`extract/crush.ts`); cross-call block dedup shortens a whole-passing output to its new lines plus pointers into earlier archived outputs of the same reader and epoch (`blockdedup.ts`). An error-line sweep over the diagnostic, test and log fixtures is a test (`errors-kept.test.ts`): every error line is kept verbatim, or for grouped tsc diagnostics by its listed location. Dedup runs only for agents with a reliable compaction signal, and only on shell, search and MCP output. Neither is measured in a paired live run yet.
 
+**Added 2026-12-05 (ADRs 0030-0032):** watcher refreshes run in 12 ms slices, so a hook no longer waits behind them (p99 281 → 28 ms in the bench row that showed it). Line ranking has an eval (`bench lines`, 17 cases with a held-out split) and one BM25 scorer (`rank.ts`), used by `match.ts`; fold, repeats and crush keep their own rules because BM25 did not beat them. Archive search has a 40-query eval (`bench search`); a heavier title weight helped only queries that name their tool, so the weights are unchanged. Not done: the diversity step (no crowding measured), and a paired live run (needs approval: it spends money).
+
 ## Slice 3: Watchers, smart reads, staleness ✅ (2026-11-10)
 
 | Item | Status | Where / notes |

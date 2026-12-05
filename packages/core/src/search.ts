@@ -15,6 +15,10 @@ export interface SearchQuery {
   /** Reorders the lexical candidates by closeness to the whole query; fused with the lexical order. */
   rerank?: Reranker;
   now?: number;
+  /** BM25F weight of the title (command, path) against the body; default TITLE_WEIGHT (ADR 0032). */
+  titleWeight?: number;
+  /** Reciprocal rank fusion constant; default RRF_K (ADR 0032). */
+  rrfK?: number;
 }
 
 export interface SearchHit {
@@ -40,7 +44,12 @@ export interface SearchPage {
 
 export const PAGE_SIZE = 5;
 const CANDIDATES = 50;
-const RRF_K = 60;
+export const RRF_K = 60;
+/**
+ * BM25F weight of a chunk's title (command, heading path) against its body. Measured at 5 in ADR 0032:
+ * better only on queries that name their tool, equal without them, so it stays 1.
+ */
+export const TITLE_WEIGHT = 1;
 const HALF_LIFE_DAYS = 14;
 const SESSION_BOOST = 1.25;
 const SNIPPET_BYTES = 800;
@@ -54,14 +63,23 @@ export function queryTerms(q: string): string[] {
 
 const quote = (t: string) => `"${t.replaceAll('"', '""')}"`;
 
-function ranked(db: Database, table: "chunks_fts" | "chunks_tri", match: string): number[] {
+/** FTS5's BM25, with per-column weights (title, body) when the title weight is not 1. */
+const bm25Order = (table: string, titleWeight: number) =>
+  titleWeight === 1 ? `bm25(${table})` : `bm25(${table}, ${Number(titleWeight)}, 1.0)`;
+
+function ranked(
+  db: Database,
+  table: "chunks_fts" | "chunks_tri",
+  match: string,
+  titleWeight: number,
+): number[] {
   if (!match) return [];
+  // bm25(t, wTitle, wBody): FTS5's per-column weights, i.e. BM25F field weighting.
+  const order = bm25Order(table, titleWeight);
   try {
     return (
       db
-        .query(
-          `SELECT rowid FROM ${table} WHERE ${table} MATCH ? ORDER BY bm25(${table}) LIMIT ${CANDIDATES}`,
-        )
+        .query(`SELECT rowid FROM ${table} WHERE ${table} MATCH ? ORDER BY ${order} LIMIT ${CANDIDATES}`)
         .all(match) as { rowid: number }[]
     ).map((r) => r.rowid);
   } catch {
@@ -87,7 +105,9 @@ export function search(db: Database, q: SearchQuery): SearchPage {
     });
   }
   const now = q.now ?? Date.now();
-  const words = ranked(db, "chunks_fts", terms.map(quote).join(" OR "));
+  const tw = q.titleWeight ?? TITLE_WEIGHT;
+  const k = q.rrfK ?? RRF_K;
+  const words = ranked(db, "chunks_fts", terms.map(quote).join(" OR "), tw);
   const grams = ranked(
     db,
     "chunks_tri",
@@ -95,11 +115,12 @@ export function search(db: Database, q: SearchQuery): SearchPage {
       .filter((t) => t.length >= 3)
       .map(quote)
       .join(" OR "),
+    tw,
   );
   const rrf = new Map<number, number>();
   for (const list of [words, grams]) {
     list.forEach((id, rank) => {
-      rrf.set(id, (rrf.get(id) ?? 0) + 1 / (RRF_K + rank + 1));
+      rrf.set(id, (rrf.get(id) ?? 0) + 1 / (k + rank + 1));
     });
   }
   if (rrf.size === 0) return empty();
@@ -160,7 +181,7 @@ export function search(db: Database, q: SearchQuery): SearchPage {
       .filter((r) => sims.has(r.id))
       .sort((a, b) => (sims.get(b.id) ?? 0) - (sims.get(a.id) ?? 0) || a.id - b.id)
       .forEach((r, rank) => {
-        rrf.set(r.id, (rrf.get(r.id) ?? 0) + 1 / (RRF_K + rank + 1));
+        rrf.set(r.id, (rrf.get(r.id) ?? 0) + 1 / (k + rank + 1));
       });
   }
 

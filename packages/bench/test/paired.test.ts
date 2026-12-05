@@ -84,4 +84,33 @@ describe("the paired analysis", () => {
   test("no data says so instead of inventing a number", () => {
     expect(renderPaired(analysePaired([]))).toContain("No paired runs were found.");
   });
+
+  test("trajectory billed cost and session turns report expansion ratio cleanly", () => {
+    const data: RunResult[] = [
+      {
+        task: "t1",
+        arm: "baseline",
+        run: 0,
+        success: true,
+        uncachedInputTokens: 100_000,
+        turns: 10,
+        billedDollars: 0.4,
+      },
+      {
+        task: "t1",
+        arm: "sieve",
+        run: 0,
+        success: true,
+        uncachedInputTokens: 35_000,
+        turns: 11,
+        billedDollars: 0.18,
+      },
+    ];
+    const r = analysePaired(data);
+    expect(r.billed).toEqual({ baselineDollars: 0.4, sieveDollars: 0.18, reductionPct: 55 });
+    expect(r.turns).toEqual({ baselineMean: 10, sieveMean: 11, expansionRatio: 1.1 });
+    const md = renderPaired(r);
+    expect(md).toContain("Total billed cost:");
+    expect(md).toContain("Mean session turns:");
+  });
 });

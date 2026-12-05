@@ -128,7 +128,11 @@ function tQuantile975(df: number): number {
 }
 
 /** The archive behind the proxy: its own project database, so `sieve_get` can expand what it archived. */
-export function proxyArchiver(store: ProjectStore): Archiver {
+export function proxyArchiver(
+  store: ProjectStore,
+  opts: { budgetScales?: Readonly<Record<string, number>> } = {},
+): Archiver {
+  const scales = opts.budgetScales;
   const put = (text: string) => {
     const safe = store.mask(text, "");
     return {
@@ -152,6 +156,8 @@ export function proxyArchiver(store: ProjectStore): Archiver {
           isError: false,
           ...(meta.tool ? { toolName: meta.tool } : {}),
           ...(meta.command ? { command: meta.command } : {}),
+          ...(meta.minReplaceBytes !== undefined ? { minReplaceBytes: meta.minReplaceBytes } : {}),
+          ...(scales && Object.keys(scales).length ? { budgetScales: scales } : {}),
         },
         item,
       );
@@ -377,15 +383,17 @@ export function startProxy(opts: ProxyOptions = {}): Proxy {
   const pc = config.proxy;
   const gs = opts.db ? null : new GlobalStore(paths.globalDb());
   const db = opts.db ?? gs!.db;
-  const archiver = opts.archiver ?? proxyArchiver(new ProjectStore(PROXY_PROJECT));
+  const archiver =
+    opts.archiver ??
+    proxyArchiver(new ProjectStore(PROXY_PROJECT), { budgetScales: config.extract.budget_scales });
   const lim = limitsOf(pc);
 
   const record: Recorder = (r) => {
     try {
       db.run(
         `INSERT INTO proxy_calls (at, provider, model, session, status, input_tokens, cache_read, cache_write, output_tokens,
-           trimmed_bytes, folded, archived, marks_added, retried, failed_open, dollars, arm)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           trimmed_bytes, folded, archived, marks_added, deduped, cache_deferred, volatile_prefix, tokens_saved, retried, failed_open, dollars, arm)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           Date.now(),
           r.provider,
@@ -400,6 +408,10 @@ export function startProxy(opts: ProxyOptions = {}): Proxy {
           r.stats?.folded ?? 0,
           r.stats?.archived ?? 0,
           r.stats?.marksAdded ?? 0,
+          r.stats?.deduped ?? 0,
+          r.stats?.cacheDeferred ?? 0,
+          r.stats?.volatilePrefix ?? 0,
+          r.stats?.tokensSaved ?? 0,
           r.retried ?? null,
           r.failedOpen ?? null,
           dollarsFor(r.usage, pc),
@@ -493,7 +505,7 @@ export function startProxy(opts: ProxyOptions = {}): Proxy {
               ? transformAnthropic(parsed, l, archiver, { force })
               : provider === "openai"
                 ? transformOpenAI(parsed, l, archiver, { force })
-                : transformGemini(parsed, l);
+                : transformGemini(parsed, l, archiver, { force });
           if (budgetNote) addNote(provider, t.body, budgetNote);
           return { body: t.body, stats: t.stats };
         } catch (e) {

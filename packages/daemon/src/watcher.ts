@@ -30,6 +30,12 @@ const IGNORED_DIRS = new Set([
   "vendor",
 ]);
 const STEP = 25;
+/**
+ * The longest a watcher task runs before it hands the rest back to the queue (ADR 0030). Hooks share
+ * this thread: a file's load and token count is synchronous, so 25 large files in one task blocked a
+ * hook for 490 ms, past its 250 ms timeout. Between slices a waiting hook runs first.
+ */
+export const SLICE_MS = 6;
 const DEBOUNCE_MS = 150;
 
 export interface GitEvent {
@@ -182,9 +188,23 @@ export class ProjectWatcher {
     const known = this.store.knownPaths(this.ref.worktree);
     const fresh = paths.filter((p) => !known.has(p) && !this.allowed?.has(p));
     const ignored = fresh.length ? await this.gitIgnored(fresh) : new Set<string>();
-    for (const rel of paths) {
-      if (ignored.has(rel)) continue;
-      await this.refresh(rel, known.get(rel));
+    const todo = paths.filter((p) => !ignored.has(p));
+    // Checked against .gitignore once: a continuation slice calls refresh directly.
+    await this.sliced("watch-update", todo, (rel) => this.refresh(rel, known.get(rel)));
+  }
+
+  /** Run `each` over `paths`, at most SLICE_MS at a time (or yield immediately if a hook/tool arrives). */
+  private async sliced(name: string, paths: string[], each: (p: string) => Promise<void>): Promise<void> {
+    const t0 = performance.now();
+    const busy = (this.queue as { busy?: { hook: number; tool: number } }).busy;
+    for (let i = 0; i < paths.length; i++) {
+      if (this.closed) return;
+      if (i > 0 && ((busy && (busy.hook > 0 || busy.tool > 0)) || performance.now() - t0 > SLICE_MS)) {
+        const rest = paths.slice(i);
+        this.queue.add(name, () => this.sliced(name, rest, each));
+        return;
+      }
+      await each(paths[i]!);
     }
   }
 
@@ -220,9 +240,9 @@ export class ProjectWatcher {
     const paths = this.store.filesWithoutSymbols(this.ref.worktree);
     for (let i = 0; i < paths.length; i += STEP) {
       const step = paths.slice(i, i + STEP);
-      this.queue.add("watch-outline", async () => {
-        for (const p of step) await this.refresh(p, undefined, true);
-      });
+      this.queue.add("watch-outline", () =>
+        this.sliced("watch-outline", step, (p) => this.refresh(p, undefined, true)),
+      );
     }
   }
 

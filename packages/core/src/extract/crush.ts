@@ -9,7 +9,7 @@
 import { isErrorLine } from "../errors.ts";
 import { byteLength, formatInt } from "../text.ts";
 
-export type Why = "error" | "match" | "outlier" | "head" | "tail";
+export type Why = "error" | "match" | "outlier" | "changepoint" | "diverse" | "head" | "tail";
 
 export interface CrushOptions {
   /** Lowercased terms from the tool call (intent, pattern). Never the user's prompt (ADR 0023). */
@@ -31,6 +31,8 @@ export interface CrushResult {
 const SCAN = 20_000;
 const MAX_MATCH = 5;
 const MAX_OUTLIERS = 6;
+const MAX_CHANGEPOINTS = 4;
+const MAX_DIVERSE = 4;
 const SUMMARY_BYTES = 600;
 const ERR_KEYS = new Set(["error", "errors", "exception", "failure", "failures"]);
 const STATUS_KEYS = new Set(["status", "statusCode", "status_code", "http_status", "httpStatus"]);
@@ -152,6 +154,145 @@ function outliers(items: unknown[]): Map<number, number> {
   return score;
 }
 
+/** Compact structural + scalar magnitude feature set for Farthest-First k-center diversity. */
+function sigFeatures(v: unknown): Set<number> {
+  const out = new Set<number>();
+  if (!isObj(v)) {
+    out.add(fnv(template(v)));
+    return out;
+  }
+  for (const [k, x] of Object.entries(v)) {
+    if (ID_KEY.test(k)) {
+      out.add(fnv(`k:${k}`));
+      continue;
+    }
+    if (typeof x === "number" && Number.isFinite(x)) {
+      const mag = x === 0 ? 0 : Math.floor(Math.log2(Math.abs(x) + 1));
+      out.add(fnv(`${k}:n${x < 0 ? "-" : ""}${mag}`));
+    } else if (typeof x === "string") {
+      out.add(fnv(`${k}:s:${TIMESTAMP.test(x) || HEXISH.test(x) ? "#" : x.slice(0, 24)}`));
+    } else if (typeof x === "boolean" || x === null) {
+      out.add(fnv(`${k}:${String(x)}`));
+    } else {
+      out.add(fnv(`${k}:${Array.isArray(x) ? `arr:${Math.min(4, x.length)}` : "obj"}`));
+    }
+  }
+  return out;
+}
+
+function jaccardDist(a: Set<number>, b: Set<number>): number {
+  if (!a.size && !b.size) return 0;
+  let inter = 0;
+  const [small, big] = a.size <= b.size ? [a, b] : [b, a];
+  for (const x of small) if (big.has(x)) inter++;
+  return 1 - inter / (a.size + b.size - inter);
+}
+
+/** Deterministic 2-approx k-center (Farthest-First Traversal) from already-selected centers. */
+function diverseCenters(items: unknown[], seeds: Set<number>, maxPick: number): number[] {
+  const n = items.length;
+  if (n < 40 || maxPick <= 0) return [];
+  const stride = Math.max(1, Math.floor(n / 256));
+  const pool: number[] = [];
+  for (let i = 0; i < n && pool.length < 256; i += stride) if (!seeds.has(i)) pool.push(i);
+  if (!pool.length) return [];
+  const seedList = [...seeds].slice(0, 32);
+  const feats = new Map<number, Set<number>>();
+  const featOf = (i: number) => {
+    let s = feats.get(i);
+    if (!s) {
+      s = sigFeatures(items[i]);
+      feats.set(i, s);
+    }
+    return s;
+  };
+  const minDist = new Float64Array(pool.length).fill(1);
+  if (seedList.length) {
+    for (let j = 0; j < pool.length; j++) {
+      let best = Infinity;
+      const f = featOf(pool[j]!);
+      for (const s of seedList) {
+        const d = jaccardDist(f, featOf(s));
+        if (d < best) best = d;
+      }
+      minDist[j] = best;
+    }
+  }
+  const picked: number[] = [];
+  for (let k = 0; k < maxPick; k++) {
+    let bestPos = -1;
+    let bestD = 0.2; // skip items near-identical to already chosen seeds
+    for (let j = 0; j < pool.length; j++) {
+      if (minDist[j]! > bestD) {
+        bestD = minDist[j]!;
+        bestPos = j;
+      }
+    }
+    if (bestPos === -1) break;
+    const winner = pool[bestPos]!;
+    picked.push(winner);
+    const wf = featOf(winner);
+    minDist[bestPos] = -1;
+    for (let j = 0; j < pool.length; j++) {
+      if (minDist[j]! <= 0) continue;
+      const d = jaccardDist(featOf(pool[j]!), wf);
+      if (d < minDist[j]!) minDist[j] = d;
+    }
+  }
+  return picked;
+}
+
+/** Sequential state transitions: categorical flips or numeric step jumps across consecutive items. */
+function changepoints(items: unknown[]): Map<number, number> {
+  const n = items.length;
+  const score = new Map<number, number>();
+  if (n < 6) return score;
+  const objs = items.map((v) => (isObj(v) ? v : null));
+  const bump = (i: number) => score.set(i, (score.get(i) ?? 0) + 1);
+  const keys = new Map<string, number>();
+  for (const o of objs) if (o) for (const k of Object.keys(o)) keys.set(k, (keys.get(k) ?? 0) + 1);
+  for (const [k, present] of keys) {
+    if (present < n / 2 || ID_KEY.test(k)) continue;
+    const vals = objs.map((o) => o?.[k]);
+    const cats = new Set<string>();
+    const deltas: Array<[number, number]> = [];
+    let prevNum: number | null = null;
+    for (let i = 0; i < n; i++) {
+      const x = vals[i];
+      if (typeof x === "string" || typeof x === "boolean") cats.add(String(x));
+      if (typeof x === "number" && Number.isFinite(x)) {
+        if (prevNum !== null) deltas.push([i, Math.abs(x - prevNum)]);
+        prevNum = x;
+      } else prevNum = null;
+    }
+    if (LEVEL_KEYS.has(k) && cats.size >= 2 && cats.size <= 6) {
+      let flips = 0;
+      const flipIdx: number[] = [];
+      for (let i = 1; i < n; i++) {
+        const a = vals[i - 1];
+        const b = vals[i];
+        if (
+          (typeof a === "string" || typeof a === "boolean") &&
+          (typeof b === "string" || typeof b === "boolean") &&
+          a !== b
+        ) {
+          flips++;
+          flipIdx.push(i);
+        }
+      }
+      if (flips >= 1 && flips <= Math.max(2, Math.floor(n * 0.08))) for (const i of flipIdx) bump(i);
+    }
+    if (deltas.length >= 6) {
+      const med = median(deltas.map(([, d]) => d));
+      if (med > 0) {
+        const jumps = deltas.filter(([, d]) => d > med * 4);
+        if (jumps.length <= Math.max(2, Math.floor(n * 0.05))) for (const [i] of jumps) bump(i);
+      }
+    }
+  }
+  return score;
+}
+
 /**
  * Items holding rare tool-call terms, best first: the sum of log(n/df) over the terms each holds,
  * counted twice when the term is in a short top-level value (a title, a name), not only in a body.
@@ -210,7 +351,7 @@ function summarize(items: unknown[], maxBytes: number): string {
 
 /** Shrink an item in steps until it fits: the normal reducer, then shorter strings, then top-level values only. */
 function fit(v: unknown, reduce: (v: unknown) => unknown, room: number): { value: unknown; bytes: number } {
-  const size = (x: unknown) => Math.ceil(byteLength(JSON.stringify(x, null, 1)) * 1.15) + 8;
+  const size = (x: unknown) => Math.ceil(byteLength(JSON.stringify(x, null, 1) ?? "null") * 1.15) + 8;
   const steps: Array<() => unknown> = [
     () => reduce(v),
     () => squeeze(v, 160, true),
@@ -248,6 +389,7 @@ function squeeze(v: unknown, maxString: number, nested: boolean): unknown {
 export function crushArray(all: unknown[], opts: CrushOptions): CrushResult {
   const items = all.length > SCAN ? all.slice(0, SCAN) : all;
   const n = items.length;
+  if (!n) return { kept: [], summary: "", dropped: 0, errors: 0, distinct: 0 };
   const why = new Map<number, Why[]>();
   const mark = (i: number, w: Why) => {
     const l = why.get(i);
@@ -276,6 +418,10 @@ export function crushArray(all: unknown[], opts: CrushOptions): CrushResult {
     .sort((a, b) => b[1] - a[1] || a[0] - b[0])
     .slice(0, MAX_OUTLIERS)
     .map(([i]) => i);
+  const cpIdx = [...changepoints(items)]
+    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+    .slice(0, MAX_CHANGEPOINTS)
+    .map(([i]) => i);
   const distinct = new Set(items.map((v) => fnv(template(v)))).size;
   const headCount = distinct / Math.max(1, n) < 0.2 ? 1 : 3;
 
@@ -293,6 +439,7 @@ export function crushArray(all: unknown[], opts: CrushOptions): CrushResult {
   const order: Array<[number, Why]> = [
     ...matchIdx.map((i): [number, Why] => [i, "match"]),
     ...outlierIdx.map((i): [number, Why] => [i, "outlier"]),
+    ...cpIdx.map((i): [number, Why] => [i, "changepoint"]),
     ...Array.from({ length: Math.min(headCount, n) }, (_, i): [number, Why] => [i, "head"]),
     [n - 1, "tail"],
   ];
@@ -308,6 +455,17 @@ export function crushArray(all: unknown[], opts: CrushOptions): CrushResult {
     chosen.set(i, f.value);
     mark(i, w);
     room -= f.bytes;
+  }
+
+  // Deterministic k-center diversity fill for large multi-template payloads when budget remains.
+  if (n >= 40 && distinct >= 6 && room >= 1200) {
+    for (const i of diverseCenters(items, new Set(chosen.keys()), MAX_DIVERSE)) {
+      const f = fit(items[i], opts.reduce, room);
+      if (f.bytes > room) continue;
+      chosen.set(i, f.value);
+      mark(i, "diverse");
+      room -= f.bytes;
+    }
   }
 
   const kept = [...chosen.keys()]
@@ -340,6 +498,8 @@ export function describeCrush(r: CrushResult, total: number): string {
     c("error") && `${c("error")} error${c("error") === 1 ? "" : "s"}`,
     c("match") && `${c("match")} matching`,
     c("outlier") && `${c("outlier")} outlier${c("outlier") === 1 ? "" : "s"}`,
+    c("changepoint") && `${c("changepoint")} transition${c("changepoint") === 1 ? "" : "s"}`,
+    c("diverse") && `${c("diverse")} diverse`,
     c("head") && `${c("head")} first`,
     c("tail") && "the last",
   ].filter(Boolean);

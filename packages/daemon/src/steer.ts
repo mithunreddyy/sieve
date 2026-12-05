@@ -119,8 +119,19 @@ export function steerable(command: string, cwd?: string): Steerable | null {
   };
 }
 
-export function shouldSteer(lastTokens: number): boolean {
-  return lastTokens - RECEIPT_TOKENS > 2 * EXTRA_CALL_TOKENS;
+export function shouldSteer(lastTokens: number, riskMultiplier = 1): boolean {
+  return lastTokens - RECEIPT_TOKENS > 2 * EXTRA_CALL_TOKENS * riskMultiplier;
+}
+
+/** Empirical shrinkage over multi-run history so a single noisy run does not trigger extra-turn steering. */
+export function expectedCommandTokens(stat: {
+  runs: number;
+  lastTokens: number;
+  totalTokens: number;
+}): number {
+  if (stat.runs < 2) return stat.lastTokens;
+  const mean = stat.totalTokens / stat.runs;
+  return Math.round(0.45 * stat.lastTokens + 0.55 * mean);
 }
 
 const TTL_MS = 10 * 60_000;
@@ -148,7 +159,11 @@ export function steerBefore(
     return null;
   }
   const stat = store.commandStat(worktree, s.family);
-  if (!stat || !shouldSteer(stat.lastTokens)) return null;
+  if (!stat) return null;
+  const est = expectedCommandTokens(stat);
+  const exp = store.expansionStats();
+  const risk = exp.folds >= 8 && exp.wilsonUpper95 >= 0.4 ? 1.35 : 1;
+  if (!shouldSteer(est, risk)) return null;
   ctx.declines.set(key, now + TTL_MS);
   ctx.counters.steered++;
   const call = JSON.stringify({
@@ -156,5 +171,5 @@ export function steerBefore(
     code: command.trim(),
     intent: "what the next step needs from this output",
   });
-  return `[sieve] \`${s.family}\` printed about ${stat.lastTokens.toLocaleString("en-US")} tokens last time, which would sit in the context from here on. Run it through sieve_run instead, which keeps the lines that matter and archives the rest (expand with sieve_get): sieve_run ${call}. To see everything anyway, send the same command again and it will run.`;
+  return `[sieve] \`${s.family}\` printed about ${est.toLocaleString("en-US")} tokens ${stat.runs >= 2 ? "(shrunk average)" : "last time"}, which would sit in the context from here on. Run it through sieve_run instead, which keeps the lines that matter and archives the rest (expand with sieve_get): sieve_run ${call}. To see everything anyway, send the same command again and it will run.`;
 }

@@ -169,7 +169,7 @@ export const Config = z
         /** Tool descriptions longer than this many bytes are cut at a sentence boundary. */
         trim_description_bytes: z.number().int().min(200).default(1500),
         /** A tool result over this many bytes is replaced by a receipt on first sight. */
-        fold_result_bytes: z.number().int().min(1024).default(8192),
+        fold_result_bytes: z.number().int().min(1024).default(4096),
         /** Archive old tool results once history passes this fraction of the model's context window. */
         archive_at: z.number().min(0.2).max(0.95).default(0.6),
         /** Old results are archived this many at a time, so the request prefix changes rarely and caches hold. */
@@ -204,7 +204,7 @@ export const Config = z
         openai_upstream: "https://api.openai.com",
         gemini_upstream: "https://generativelanguage.googleapis.com",
         trim_description_bytes: 1500,
-        fold_result_bytes: 8192,
+        fold_result_bytes: 4096,
         archive_at: 0.6,
         archive_step: 8,
         keep_recent_messages: 8,
@@ -237,6 +237,17 @@ export const Config = z
       })
       .strict()
       .default({ state_block: true, recall: true }),
+    extract: z
+      .object({
+        /** Target expansion probability used by `sieve calibrate` (conformal upper bound & relaxation). */
+        target_alpha: z.number().gt(0).lt(1).default(0.15),
+        /** Extra turn token cost charged per `sieve_get` expansion in trajectory utility. */
+        extra_turn_tokens: z.number().int().min(0).default(2200),
+        /** Per-extractor budget multipliers (0.5x to 3x), written by `sieve calibrate --apply` or manually. */
+        budget_scales: z.record(z.string().min(1), z.number().min(0.5).max(3)).default({}),
+      })
+      .strict()
+      .default({ target_alpha: 0.15, extra_turn_tokens: 2200, budget_scales: {} }),
   })
   .strict();
 export type Config = z.infer<typeof Config>;
@@ -259,4 +270,39 @@ export function loadConfig(file = join(sieveHome(), "config.toml")): Config {
   if (env.SIEVE_SKILLS !== undefined) c.skills.enabled = env.SIEVE_SKILLS !== "0";
   if (env.SIEVE_MEMORY !== undefined) c.memory.enabled = env.SIEVE_MEMORY !== "0";
   return c;
+}
+
+/**
+ * Update or append `[extract.budget_scales]` in a TOML config string without disturbing other
+ * tables or comments, validating the resulting document against `Config`.
+ */
+export function upsertExtractBudgetScalesToml(
+  tomlText: string,
+  scales: Readonly<Record<string, number>>,
+): string {
+  const entries = Object.entries(scales)
+    .filter(([, v]) => Number.isFinite(v) && v >= 0.5 && v <= 3)
+    .sort(([a], [b]) => a.localeCompare(b));
+  const sectionLines = [
+    "[extract.budget_scales]",
+    ...entries.map(([k, v]) => `${/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k)} = ${v}`),
+  ];
+  const block = sectionLines.join("\n");
+  const lines = tomlText ? tomlText.replace(/\r\n/g, "\n").split("\n") : [];
+  const start = lines.findIndex((l) => /^\s*\[extract\.budget_scales\]\s*(#.*)?$/.test(l));
+  let out: string;
+  if (start !== -1) {
+    let end = start + 1;
+    while (end < lines.length && !/^\s*\[/.test(lines[end]!)) end++;
+    const before = lines.slice(0, start);
+    const after = lines.slice(end);
+    const tail = after.length ? (after[0] === "" ? after : ["", ...after]) : [];
+    out = [...before, block, ...tail].join("\n");
+  } else {
+    while (lines.length && lines[lines.length - 1] === "") lines.pop();
+    out = lines.length ? `${lines.join("\n")}\n\n${block}\n` : `${block}\n`;
+  }
+  if (!out.endsWith("\n")) out += "\n";
+  Config.parse(parse(out));
+  return out;
 }

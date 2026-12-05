@@ -36,8 +36,10 @@ export {
 export * from "./outline/client.ts";
 export * from "./outline/index.ts";
 export * from "./paths.ts";
+export * from "./policy.ts";
 export * from "./project.ts";
 export * from "./purge.ts";
+export * from "./rank.ts";
 export * from "./recall.ts";
 export * from "./rerun.ts";
 export { deriveKey, isSealed, newSalt, open as unseal, seal } from "./seal.ts";

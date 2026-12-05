@@ -46,15 +46,19 @@ const { S, cap, term, replay, ide, reach, at } = TL;
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const prog = (t, a, b) => clamp((t - a) / (b - a));
 const lerp = (a, b, x) => a + (b - a) * x;
-const outExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
-const outCubic = (x) => 1 - Math.pow(1 - x, 3);
-const outQuint = (x) => 1 - Math.pow(1 - x, 5);
-const inCubic = (x) => x * x * x;
-const inOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
-const inOutQuart = (x) => (x < 0.5 ? 8 * x ** 4 : 1 - Math.pow(-2 * x + 2, 4) / 2);
-const outBack = (x, s = 1.5) => 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2);
+const outExpo = (x) => (x >= 1 ? 1 : 1 - 2 ** (-10 * x));
+const outCubic = (x) => 1 - (1 - x) ** 3;
+const inOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
+const inOutQuart = (x) => (x < 0.5 ? 8 * x ** 4 : 1 - (-2 * x + 2) ** 4 / 2);
+const outBack = (x, s = 1.5) => 1 + (s + 1) * (x - 1) ** 3 + s * (x - 1) ** 2;
 const spring = (x) => (x >= 1 ? 1 : 1 - Math.exp(-6.5 * x) * Math.cos(9 * x));
-function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
 const fvs = (w, o = 32) => `"wght" ${w.toFixed(1)}, "opsz" ${o}`;
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -71,8 +75,8 @@ function el(tag, cls, parent, style) {
 // Kinetic text. Entrance: 0.45 s per character, 0.01 s stagger (the formula check_holds.js lints).
 // Each character rises out of a mask while the variable weight sweeps from thin to its target.
 function kinetic(parent, lines, o) {
-  const box = el("div", "abs", parent, { left: (o.x ?? 0) + "px", top: o.y + "px", fontSize: o.size + "px", lineHeight: o.lh || 1.05, letterSpacing: (o.track ?? -0.025) + "em", color: o.color || "inherit", textAlign: o.align || "left", fontFamily: o.mono ? '"JBM", monospace' : "" });
-  if (o.align === "center") { box.style.left = "0px"; box.style.width = W + "px"; }
+  const box = el("div", "abs", parent, { left: `${o.x ?? 0}px`, top: `${o.y}px`, fontSize: `${o.size}px`, lineHeight: o.lh || 1.05, letterSpacing: `${o.track ?? -0.025}em`, color: o.color || "inherit", textAlign: o.align || "left", fontFamily: o.mono ? '"JBM", monospace' : "" });
+  if (o.align === "center") { box.style.left = "0px"; box.style.width = `${W}px`; }
   const chars = [];
   let idx = 0;
   lines.forEach((ln) => {
@@ -110,7 +114,7 @@ function kinetic(parent, lines, o) {
 const K = (parent, id, lines, o) => kinetic(parent, lines, { t0: cap[id].t0, t1: cap[id].t1, ...o });
 
 function windowFrame(parent, x, y, w, h, title) {
-  const win = el("div", "win", parent, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+  const win = el("div", "win", parent, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
   const bar = el("div", "bar", win);
   el("i", "", bar); el("i", "", bar); el("i", "", bar);
   el("span", "", bar).textContent = title;
@@ -132,7 +136,7 @@ function makeLogo(parent, seed) {
     const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
     const g = document.createElementNS(SVGNS, "g");
     const path = document.createElementNS(SVGNS, "path");
-    path.setAttribute("d", d + "Z");
+    path.setAttribute("d", `${d}Z`);
     path.setAttribute("fill", "#E8561F"); path.setAttribute("stroke", "#E8561F");
     path.setAttribute("stroke-width", "5"); path.setAttribute("stroke-linejoin", "round");
     g.appendChild(path); svg.appendChild(g);
@@ -140,9 +144,11 @@ function makeLogo(parent, seed) {
     return { g, cx, cy, dist: Math.hypot(cx - 256, cy - 256), ang, far: 260 + r() * 340, rot: (r() - 0.5) * 220 };
   });
   cells.sort((a, b) => a.dist - b.dist || a.ang - b.ang);
-  cells.forEach((c, i) => (c.order = i));
+  cells.forEach((c, i) => {
+    c.order = i;
+  });
   return {
-    place(x, y, size) { Object.assign(svg.style, { left: x - size / 2 + "px", top: y - size / 2 + "px", width: size + "px", height: size + "px" }); },
+    place(x, y, size) { Object.assign(svg.style, { left: `${x - size / 2}px`, top: `${y - size / 2}px`, width: `${size}px`, height: `${size}px` }); },
     update(t, t0, span = 0.8, each = 0.04) {
       for (const c of cells) {
         const s0 = t0 + c.order * each * 0.7;
@@ -172,7 +178,7 @@ function Term(parent, key, y, rows) {
   const cfg = term[key];
   const h = 46 + 22 + rows * 42 + 24;
   const f = windowFrame(parent, 100, y, 1720, h, cfg.title);
-  const items = cfg.lines.map((l) => ({ l, e: el("div", "tline mono" + (l.cls ? " " + l.cls : ""), f.body, { top: 22 + l.row * 42 + "px" }) }));
+  const items = cfg.lines.map((l) => ({ l, e: el("div", `tline mono${l.cls ? ` ${l.cls}` : ""}`, f.body, { top: `${22 + l.row * 42}px` }) }));
   return {
     win: f.win,
     update(t) {
@@ -197,7 +203,7 @@ function Term(parent, key, y, rows) {
 const sceneA = el("div", "layer", root);
 const stage = el("div", "layer", root, { background: "var(--stage)" });
 const sc = {};
-"BCDEFGHIJ".split("").forEach((k) => (sc[k] = el("div", "layer", stage)));
+for (const k of "BCDEFGHIJ".split("")) sc[k] = el("div", "layer", stage);
 const paperK = el("div", "layer", root, { background: "var(--paper)" });
 const sceneK = el("div", "layer", paperK);
 const updaters = { A: [], B: [], C: [], D: [], E: [], F: [], G: [], H: [], I: [], J: [], K: [] };
@@ -210,7 +216,7 @@ add("A", kinetic(sceneA, [[{ text: "Every turn re-reads", w: 320 }], [{ text: "e
 
 // ---- B: receipt
 {
-  const tm = add("B", Term(sc.B, "B", 50, 11)).update;
+  add("B", Term(sc.B, "B", 50, 11));
   const n1 = el("div", "abs num", sc.B, { left: "360px", top: "655px", width: "460px", textAlign: "right", fontSize: "150px", letterSpacing: "-0.04em", color: "var(--mid)", fontVariationSettings: fvs(320, 32), lineHeight: 1.1 });
   n1.textContent = "7,370";
   const arrow = el("div", "abs", sc.B, { left: "860px", top: "680px", width: "200px", textAlign: "center", fontSize: "110px", color: "var(--faint)", fontVariationSettings: fvs(300, 32), lineHeight: 1.1 });
@@ -239,14 +245,14 @@ add("A", kinetic(sceneA, [[{ text: "Every turn re-reads", w: 320 }], [{ text: "e
   const cmd = el("div", "tline mono hi", f.body, { top: "22px" });
   const rows = replay.rows.map((r, i) => {
     const top = 22 + (i + 2) * 42;
-    const name = el("div", "tline mono", f.body, { top: top + "px" }); name.textContent = r.name;
-    const nums = el("div", "tline mono", f.body, { top: top + "px", left: "530px", width: "280px", textAlign: "right", color: "var(--mid)" }); nums.textContent = `${r.from} → ${r.to}`;
-    const bar = el("div", "abs", f.body, { left: "850px", top: top + 12 + "px", height: "18px", background: "#8F877A", borderRadius: "2px", width: "0px" });
-    const pct = el("div", "tline mono hi", f.body, { top: top + "px", left: "1275px", width: "110px", textAlign: "right" }); pct.textContent = r.pct + "%";
-    const note = el("div", "tline mono", f.body, { top: top + "px", left: "1420px", fontSize: "24px", color: "var(--dim)" }); note.textContent = r.note || "";
+    const name = el("div", "tline mono", f.body, { top: `${top}px` }); name.textContent = r.name;
+    const nums = el("div", "tline mono", f.body, { top: `${top}px`, left: "530px", width: "280px", textAlign: "right", color: "var(--mid)" }); nums.textContent = `${r.from} → ${r.to}`;
+    const bar = el("div", "abs", f.body, { left: "850px", top: `${top + 12}px`, height: "18px", background: "#8F877A", borderRadius: "2px", width: "0px" });
+    const pct = el("div", "tline mono hi", f.body, { top: `${top}px`, left: "1275px", width: "110px", textAlign: "right" }); pct.textContent = `${r.pct}%`;
+    const note = el("div", "tline mono", f.body, { top: `${top}px`, left: "1420px", fontSize: "24px", color: "var(--dim)" }); note.textContent = r.note || "";
     return { r, name, nums, bar, pct, note };
   });
-  const total = el("div", "tline mono hi", f.body, { top: 22 + 10 * 42 + "px" });
+  const total = el("div", "tline mono hi", f.body, { top: `${22 + 10 * 42}px` });
   total.innerHTML = '35 real outputs · 49,865 → 23,366 tokens · <span class="acc">53% fewer</span>';
   add("C", (t) => {
     const txt = replay.cmd.text;
@@ -255,7 +261,7 @@ add("A", kinetic(sceneA, [[{ text: "Every turn re-reads", w: 320 }], [{ text: "e
     for (const { r, name, nums, bar, pct, note } of rows) {
       const p = outCubic(prog(t, r.t, r.t + 0.22));
       for (const e of [name, nums, pct, note]) { e.style.opacity = p.toFixed(3); }
-      bar.style.width = (r.pct * 3.9 * outExpo(prog(t, r.t, r.t + 0.5))).toFixed(1) + "px";
+      bar.style.width = `${(r.pct * 3.9 * outExpo(prog(t, r.t, r.t + 0.5))).toFixed(1)}px`;
       bar.style.opacity = p.toFixed(3);
     }
     const tp = outCubic(prog(t, replay.total.t, replay.total.t + 0.25));
@@ -263,30 +269,22 @@ add("A", kinetic(sceneA, [[{ text: "Every turn re-reads", w: 320 }], [{ text: "e
   });
   add("C", K(sc.C, "C", [[{ text: "53%", color: "var(--accent)" }, { text: " fewer tokens." }]], { ...CAPSZ, y: 790, size: 96 }).update);
 }
-
-// ---- D: live runs
-{
   add("D", kinetic(sc.D, [[{ text: "−7%", color: "var(--accent)" }]], { x: 180, y: 130, size: 330, t0: cap.D1.t0 - 0.05, t1: cap.D1.t1, w0: 140, w1: 700, track: -0.05, lh: 1 }).update);
   add("D", K(sc.D, "D1", ["cost on held-out tasks"], { x: 1000, y: 250, size: 72, w0: 140, w1: 520, opsz: 28, track: -0.02, color: "var(--text)" }).update);
   add("D", kinetic(sc.D, [[{ text: "−33%", color: "var(--mid)" }]], { x: 180, y: 520, size: 150, t0: cap.D2.t0 - 0.05, t1: cap.D2.t1, w0: 140, w1: 380, track: -0.04, lh: 1 }).update);
   add("D", K(sc.D, "D2", ["on tasks it was tuned on"], { x: 760, y: 568, size: 56, w0: 140, w1: 420, opsz: 28, track: -0.02, color: "var(--mid)" }).update);
   add("D", K(sc.D, "D3", ["50 of 50 answers correct"], { x: 180, y: 770, size: 72, w0: 140, w1: 520, opsz: 28, track: -0.02, color: "var(--text)" }).update);
   add("D", K(sc.D, "D4", ["Haiku, small runs"], { x: 184, y: 880, size: 32, mono: true, color: "var(--dim)", track: 0 }).update);
-}
-
-// ---- E: guard
-{
   add("E", Term(sc.E, "E", 170, 9)).update;
   add("E", K(sc.E, "E", [[{ text: "Blocked", color: "var(--text)" }, { text: " before it runs." }]], { ...CAPSZ, y: 700 }).update);
   add("E", K(sc.E, "Eaux", ["28 rules · 115 tests pass"], { x: 0, y: 830, size: 30, mono: true, align: "center", color: "var(--dim)", track: 0 }).update);
-}
 
 // ---- F: IDE
 {
   const f = windowFrame(sc.F, 100, 110, 1720, 650, "app · legacy1.py");
   const tree = el("div", "abs", f.body, { left: 0, top: 0, bottom: 0, width: "220px", borderRight: "1px solid var(--rule)", paddingTop: "18px" });
   [["app", 0, 0], ["legacy1.py", 1, 1], ["legacy2.py", 1, 0], ["legacy3.py", 1, 0], ["…", 1, 0]].forEach(([n, d, sel]) => {
-    const r = el("div", "mono", tree, { fontSize: "24px", lineHeight: "40px", paddingLeft: 18 + d * 20 + "px", color: sel ? "var(--hi)" : "var(--dim)", background: sel ? "#24201C" : "transparent", whiteSpace: "pre" });
+    const r = el("div", "mono", tree, { fontSize: "24px", lineHeight: "40px", paddingLeft: `${18 + d * 20}px`, color: sel ? "var(--hi)" : "var(--dim)", background: sel ? "#24201C" : "transparent", whiteSpace: "pre" });
     r.textContent = n;
   });
   const code = el("div", "abs mono", f.body, { left: "220px", top: 0, bottom: 0, width: "700px", paddingTop: "22px" });
@@ -321,29 +319,17 @@ add("A", kinetic(sceneA, [[{ text: "Every turn re-reads", w: 320 }], [{ text: "e
   });
   add("F", K(sc.F, "F", [[{ text: "Expand", color: "var(--text)" }, { text: " to the exact bytes." }]], { ...CAPSZ, y: 840 }).update);
 }
-
-// ---- G: reads
-{
   add("G", Term(sc.G, "G", 150, 8)).update;
   add("G", K(sc.G, "G", ["Unchanged? It says so."], { ...CAPSZ, y: 650 }).update);
   add("G", K(sc.G, "Gaux", ["Reruns, staleness, recall."], { ...AUX, y: 780 }).update);
-}
-
-// ---- H: masking + sandbox
-{
   add("H", Term(sc.H, "H", 200, 5)).update;
   add("H", K(sc.H, "H", ["Secrets masked. Runs sandboxed."], { ...CAPSZ, y: 580 }).update);
   add("H", K(sc.H, "H2", ["macOS Seatbelt, Linux bubblewrap"], { ...AUX, y: 720 }).update);
   add("H", K(sc.H, "H3", ["Writes: project only. Network: off."], { ...AUX, y: 780, color: "var(--mid)" }).update);
-}
-
-// ---- I: memory + skills
-{
   add("I", Term(sc.I, "I", 200, 5)).update;
   add("I", K(sc.I, "I", ["Memory. Skills. You decide."], { ...CAPSZ, y: 580 }).update);
   add("I", K(sc.I, "I2", ["Skills: added disabled, never executed."], { ...AUX, y: 720 }).update);
   add("I", K(sc.I, "I3", ["Trust: asserted, observed, inferred."], { ...AUX, y: 780, color: "var(--mid)" }).update);
-}
 
 // ---- J: reach roll
 {
@@ -360,18 +346,16 @@ add("A", kinetic(sceneA, [[{ text: "Every turn re-reads", w: 320 }], [{ text: "e
 let LK = null;
 const logoK = makeLogo(sceneK, 3);
 const wordK = kinetic(sceneK, ["Sieve"], { x: 0, y: 0, size: 150, t0: at.wordK, t1: null, w0: 100, w1: 660, stagger: 0.05, dur: 0.8, track: -0.045, color: "var(--ink)" });
-{
   add("K", K(sceneK, "K", [[{ text: "Nothing leaves ", w: 330 }, { text: "your machine.", w: 760 }]], { size: 100, y: 440, w0: 100, w1: 330, opsz: 32, track: -0.035, align: "center", color: "var(--ink)" }).update);
   add("K", K(sceneK, "Kaux", ["Network features are opt-in."], { ...AUX, y: 630, size: 40, color: "var(--ink-dim)" }).update);
   add("K", K(sceneK, "Kurl", ["github.com/mithunreddyy/sieve"], { x: 0, y: 710, size: 30, mono: true, align: "center", color: "var(--ink)", track: 0 }).update);
-}
 
 // ================= seek =================
 const vis = (e, v) => { e.style.visibility = v ? "visible" : "hidden"; };
-window.seek = function (t) {
+window.seek = (t) => {
   // wipes
   vis(sceneA, t < 3.3);
-  updaters.A.forEach((u) => u(t));
+  for (const u of updaters.A) u(t);
   const wp = inOutQuart(prog(t, at.wipeStage, at.wipeStage + 0.55));
   stage.style.transform = `translateY(${((1 - wp) * H).toFixed(2)}px)`;
   vis(stage, t >= at.wipeStage && t < at.wipePaper + 0.7);
@@ -385,18 +369,18 @@ window.seek = function (t) {
     const o = inOutCubic(prog(t, e - 0.25, e));
     sc[k].style.opacity = (i * (1 - o)).toFixed(3);
     sc[k].style.transform = `translateY(${((1 - i) * 26 - o * 18).toFixed(1)}px)`;
-    updaters[k].forEach((u) => u(t));
+    for (const u of updaters[k]) u(t);
   }
   // paper close
   const wp2 = inOutQuart(prog(t, at.wipePaper, at.wipePaper + 0.6));
   paperK.style.transform = `translateY(${((1 - wp2) * H).toFixed(2)}px)`;
   vis(paperK, t >= at.wipePaper);
   if (t >= at.wipePaper) {
-    updaters.K.forEach((u) => u(t));
+    for (const u of updaters.K) u(t);
     logoK.place(LK.logoX, 250, 150);
     logoK.update(t, at.logoK, 0.8, 0.04);
-    wordK.box.style.left = LK.wordX + "px";
-    wordK.box.style.top = 250 - 150 * 0.62 + "px";
+    wordK.box.style.left = `${LK.wordX}px`;
+    wordK.box.style.top = `${250 - 150 * 0.62}px`;
     wordK.update(t);
   }
 };

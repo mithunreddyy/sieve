@@ -1,10 +1,20 @@
 import { boundedDiff } from "./boundeddiff.ts";
+import { runExtractors } from "./extract/index.ts";
 import { fallbackPlan } from "./fold.ts";
 import { intentTerms } from "./intent.ts";
 import type { OutlineSymbol } from "./outline/index.ts";
 import { queryTerms } from "./search.ts";
 import type { FileState, ReadRow } from "./store.ts";
 import { byteLength, countLines, formatInt } from "./text.ts";
+
+export interface ExternalRef {
+  name: string;
+  path: string;
+  kind: string;
+  startLine: number;
+  endLine: number;
+  signature: string;
+}
 
 export interface ReadInput {
   /** Path as shown to the agent (relative to the worktree when inside it). */
@@ -18,6 +28,8 @@ export interface ReadInput {
   /** The archived content of that read, when available. */
   lastText: string | null;
   symbols: OutlineSymbol[] | null;
+  /** Cross-file helper/type definitions referenced inside `intentRanges`, resolved off-path by daemon/caller. */
+  externalRefs?: ExternalRef[];
   intent?: string;
   outlineAboveBytes: number;
   /** How the agent gets the whole file anyway, e.g. "read it again" or 'sieve_read with "full": true'. */
@@ -108,16 +120,27 @@ function renderOutline(i: ReadInput): string {
     if (hidden) out.push(`  … ${formatInt(hidden)} more (nested or later) symbols not shown`);
     firstRange = [i.symbols[0]!.startLine, i.symbols[0]!.endLine];
   } else {
-    // No outline for this kind of file: show its start and end.
-    const plan = fallbackPlan(i.text, { head: 2048, tail: 1024, intent: 0, errors: 0 }, undefined);
-    if (plan) {
-      out.push(
-        `start (lines 1-${plan.omitted.from - 1}):`,
-        plan.head,
-        `… lines ${plan.omitted.from}-${plan.omitted.to} not shown …`,
-        `end:`,
-        plan.tail,
-      );
+    // No tree-sitter outline: prefer structural extraction (JSON, table, logs, Markdown/prose) over raw head/tail.
+    const ex = runExtractors({
+      text: i.text,
+      isError: false,
+      budget: OUTLINE_BUDGET,
+      toolName: "Read",
+      ...(i.intent ? { intent: i.intent } : {}),
+    });
+    if (ex && byteLength(ex.body) < byteLength(i.text) * 0.85) {
+      out.push(`summary (${ex.extractor}):`, ex.body);
+    } else {
+      const plan = fallbackPlan(i.text, { head: 2048, tail: 1024, intent: 0, errors: 0 }, undefined);
+      if (plan) {
+        out.push(
+          `start (lines 1-${plan.omitted.from - 1}):`,
+          plan.head,
+          `… lines ${plan.omitted.from}-${plan.omitted.to} not shown …`,
+          `end:`,
+          plan.tail,
+        );
+      }
     }
   }
 
@@ -131,6 +154,31 @@ function renderOutline(i: ReadInput): string {
       if (used + size > INTENT_BUDGET) break;
       out.push(...block);
       used += size;
+    }
+    const deps = dependencySlices(lines, i.symbols, ranges);
+    if (deps.length && used + 128 < INTENT_BUDGET) {
+      const depLines: string[] = [];
+      let depUsed = 0;
+      for (const s of deps) {
+        const block = [
+          `  ${s.kind} ${s.name} (lines ${s.startLine}-${s.endLine}):`,
+          ...lines.slice(s.startLine - 1, s.endLine).map((l, k) => numbered(s.startLine + k, l)),
+        ];
+        const size = byteLength(block.join("\n"));
+        if (used + depUsed + size + 40 > INTENT_BUDGET) continue;
+        depLines.push(...block);
+        depUsed += size;
+      }
+      if (depLines.length) out.push("", "referenced definitions used in your request:", ...depLines);
+    }
+    if (i.externalRefs?.length) {
+      out.push(
+        "",
+        "cross-file definitions referenced:",
+        ...i.externalRefs
+          .slice(0, 3)
+          .map((r) => `  ${r.path}:${r.startLine}-${r.endLine}  ${r.signature || `${r.kind} ${r.name}`}`),
+      );
     }
     firstRange = ranges[0]!;
   }
@@ -187,4 +235,110 @@ export function intentRanges(
     if (ranges.length >= 4) break;
   }
   return ranges;
+}
+
+const EXT_STOP = new Set([
+  "export",
+  "import",
+  "from",
+  "default",
+  "const",
+  "function",
+  "async",
+  "await",
+  "return",
+  "boolean",
+  "string",
+  "number",
+  "object",
+  "interface",
+  "type",
+  "class",
+  "public",
+  "private",
+  "protected",
+  "readonly",
+  "void",
+  "null",
+  "undefined",
+  "true",
+  "false",
+  "else",
+  "throw",
+  "catch",
+  "finally",
+  "switch",
+  "case",
+  "break",
+  "continue",
+  "while",
+  "super",
+  "this",
+  "extends",
+  "implements",
+  "struct",
+  "enum",
+  "impl",
+  "trait",
+]);
+
+/** Identifiers referenced inside `ranges` that are NOT declared in `symbols` (candidates for cross-file lookup). */
+export function externalSymbolCandidates(
+  lines: string[],
+  symbols: OutlineSymbol[] | null,
+  ranges: Array<[number, number]>,
+): string[] {
+  if (!ranges.length) return [];
+  const local = new Set((symbols ?? []).map((s) => s.name));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const [a, b] of ranges) {
+    for (let k = Math.max(1, a); k <= Math.min(lines.length, b); k++) {
+      for (const m of lines[k - 1]!.match(IDENT) ?? []) {
+        if (m.length < 4 || local.has(m) || EXT_STOP.has(m) || seen.has(m)) continue;
+        seen.add(m);
+        out.push(m);
+        if (out.length >= 12) return out;
+      }
+    }
+  }
+  return out;
+}
+
+const IDENT = /\b[A-Za-z_$][\w$]{2,}\b/g;
+
+/**
+ * 1-hop intra-file backward program slice: find compact local types, interfaces, functions, and
+ * helpers declared in `symbols` that are directly referenced by lines in `ranges`.
+ */
+export function dependencySlices(
+  lines: string[],
+  symbols: OutlineSymbol[] | null,
+  ranges: Array<[number, number]>,
+): OutlineSymbol[] {
+  if (!symbols?.length || !ranges.length) return [];
+  const usedNames = new Set<string>();
+  for (const [a, b] of ranges) {
+    for (let k = Math.max(1, a); k <= Math.min(lines.length, b); k++) {
+      for (const m of lines[k - 1]!.match(IDENT) ?? []) usedNames.add(m);
+    }
+  }
+  const overlaps = (s: OutlineSymbol) =>
+    ranges.some(([a, b]) => Math.max(a, s.startLine) <= Math.min(b, s.endLine));
+  const cands = symbols.filter(
+    (s) => s.name.length >= 3 && usedNames.has(s.name) && s.endLine - s.startLine + 1 <= 28 && !overlaps(s),
+  );
+  const rankKind = (k: string) =>
+    k === "interface" || k === "type" ? 0 : k === "function" || k === "method" ? 1 : 2;
+  cands.sort((a, b) => rankKind(a.kind) - rankKind(b.kind) || a.startLine - b.startLine);
+  const picked: OutlineSymbol[] = [];
+  const seenRange = new Set<string>();
+  for (const s of cands) {
+    const key = `${s.startLine}:${s.endLine}`;
+    if (seenRange.has(key)) continue;
+    seenRange.add(key);
+    picked.push(s);
+    if (picked.length >= 2) break;
+  }
+  return picked;
 }

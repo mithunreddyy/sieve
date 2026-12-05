@@ -1,11 +1,16 @@
 import { readFileSync } from "node:fs";
+import { renderCalibration } from "@sieve/core";
 import { AGENTS, runAgentE2E } from "./agent-e2e.ts";
+import { runCalibrationBench } from "./calibrate.ts";
+import { runCompressBench } from "./compress.ts";
 import { runLatency } from "./latency.ts";
+import { renderLineEval } from "./lines.ts";
 import { loadRecords, renderMatrix } from "./matrix.ts";
 import { analysePaired, renderPaired } from "./paired.ts";
 import { runReadBench } from "./reads.ts";
 import { type ReplayRow, runFixtureReplay, runSyntheticReplay } from "./replay.ts";
 import { runRerankEval } from "./rerank.ts";
+import { renderSearchEval, runSearchEval, SEARCH_GRID } from "./searcheval.ts";
 
 const which = process.argv[2] ?? "all";
 let failed = false;
@@ -43,6 +48,22 @@ if (which === "paired") {
   console.log(renderPaired(analysePaired(JSON.parse(readFileSync(file, "utf8")))));
   process.exit(0);
 }
+if (which === "lines") {
+  // Held-out cases run only with --heldout: once per change, after the choice is made on dev (ADR 0031).
+  const splits: Array<"dev" | "heldout"> = process.argv.includes("--heldout") ? ["dev", "heldout"] : ["dev"];
+  console.log(`## Line ranking: answer line for each query (lines-eval.json; ${splits.join(" + ")})`);
+  console.log(renderLineEval(splits));
+  process.exit(0);
+}
+
+if (which === "search") {
+  // Held-out only with --heldout, after a setting is chosen on dev (ADR 0032).
+  const splits: Array<"dev" | "heldout"> = process.argv.includes("--heldout") ? ["dev", "heldout"] : ["dev"];
+  console.log(`## Archive search: answer chunk per query (search-eval.json; ${splits.join(" + ")})`);
+  console.log(renderSearchEval(runSearchEval(SEARCH_GRID, splits)));
+  process.exit(0);
+}
+
 if (which === "rerank") {
   console.log(JSON.stringify(runRerankEval(), null, 2));
   process.exit(0);
@@ -80,6 +101,29 @@ if (which === "reads" || which === "all") {
   );
 }
 
+if (which === "calibrate") {
+  const { report, passed } = runCalibrationBench();
+  console.log(`${renderCalibration(report)}\n`);
+  if (!passed) failed = true;
+}
+
+if (which === "compress" || which === "all") {
+  console.log("## Compression across 5 context surfaces (tokens: o200k_base)\n");
+  console.log("| surface | scenario | in tokens | out tokens | saved | facts | ms | note |");
+  console.log("|---|---|---:|---:|---:|---|---:|---|");
+  const c = runCompressBench();
+  for (const r of c.rows) {
+    const facts = r.factsKept ? "yes" : `**no**: ${r.missing.join(", ")}`;
+    console.log(
+      `| ${r.surface} | ${r.name} | ${r.tokensIn} | ${r.tokensOut} | ${r.savedPct}% | ${facts} | ${r.ms} | ${r.note ?? ""} |`,
+    );
+  }
+  console.log(
+    `\nTotal across 5 surfaces: ${c.totalIn} → ${c.totalOut} tokens (${c.totalSavedPct}% fewer).\n`,
+  );
+  if (!c.passed) failed = true;
+}
+
 if (which === "latency" || which === "all") {
   console.log("## Hook latency, end to end (exec → stdout), this machine\n");
   console.log("| case | n | replied | p50 ms | p99 ms | max ms |");
@@ -88,9 +132,12 @@ if (which === "latency" || which === "all") {
   for (const r of rows) console.log(`| ${r.case} | ${r.n} | ${r.replied} | ${r.p50} | ${r.p99} | ${r.max} |`);
   const warm = rows.filter((r) => r.case.startsWith("go shim, warm"));
   const large = rows.filter((r) => r.case.startsWith("go shim, large"));
-  failed = warm.some((r) => r.p99 > 30) || large.some((r) => r.p99 > 200);
+  const noReply =
+    warm.some((r) => r.case.includes("PostToolUse 60 KB") && r.replied === 0) ||
+    large.some((r) => r.replied === 0);
+  if (warm.some((r) => r.p99 > 30) || large.some((r) => r.p99 > 200) || noReply) failed = true;
   console.log(
-    `\nRelease gate (warm go shim p99 ≤ 30 ms; large results kept in a file p99 ≤ 200 ms, under the 250 ms hook timeout): ${failed ? "FAIL" : "pass"}`,
+    `\nRelease gate (warm go shim p99 ≤ 30 ms; large results kept in a file p99 ≤ 200 ms, under the 250 ms hook timeout; daemon replied): ${failed ? "FAIL" : "pass"}`,
   );
 }
 

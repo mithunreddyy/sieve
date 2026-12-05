@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { paths } from "@sieve/core";
 
 /**
@@ -241,15 +242,18 @@ export interface HookSpec {
   name?: string;
 }
 
-/** Settings with Sieve's hooks (re)added at the end of each event's list. */
+/**
+ * Settings with Sieve's hooks (re)added at the end of each event's list. An event whose Sieve
+ * groups already equal the wanted ones is left exactly as it is, wherever they sit among other
+ * tools' hooks, so a rerun plans no change.
+ */
 export function withHooks(
   settings: HookSettings,
   agent: string,
   shimPath: string,
   specs: HookSpec[],
 ): HookSettings {
-  const s = stripHooks(settings, agent);
-  const hooks: Record<string, HookGroup[]> = { ...(s.hooks ?? {}) };
+  const wanted = new Map<string, HookGroup[]>();
   for (const sp of specs) {
     const group: HookGroup = {
       ...(sp.matcher !== undefined ? { matcher: sp.matcher } : {}),
@@ -262,9 +266,20 @@ export function withHooks(
         },
       ],
     };
-    hooks[sp.event] = [...(hooks[sp.event] ?? []), group];
+    wanted.set(sp.event, [...(wanted.get(sp.event) ?? []), group]);
   }
-  return { ...s, hooks };
+  const stripped = stripHooks(settings, agent).hooks ?? {};
+  const hooks: Record<string, HookGroup[]> = {};
+  for (const event of new Set([...Object.keys(settings.hooks ?? {}), ...wanted.keys()])) {
+    const current = settings.hooks?.[event] ?? [];
+    const want = wanted.get(event) ?? [];
+    const ours = current.filter((g) => (g.hooks ?? []).some((h) => isSieveHook(h.command, agent)));
+    const next = isDeepStrictEqual(ours, want) ? current : [...(stripped[event] ?? []), ...want];
+    if (next.length) hooks[event] = next;
+  }
+  const out: HookSettings = { ...settings, hooks };
+  if (Object.keys(hooks).length === 0) delete out.hooks;
+  return out;
 }
 
 /** Events whose Sieve hook is missing from the settings. */

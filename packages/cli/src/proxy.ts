@@ -5,6 +5,17 @@ import { MIN_ARM_SESSIONS, startProxy, terseReport } from "@sieve/proxy";
 function report(): number {
   const gs = new GlobalStore(paths.globalDb());
   try {
+    const px = gs.proxySummary();
+    if (px.calls > 0) {
+      const hitPct = Math.round(px.cacheHitRate * 100);
+      console.log(
+        `Proxy traffic: ${px.calls.toLocaleString("en-US")} calls, cache hit ${hitPct}% (${px.cacheRead.toLocaleString("en-US")} read / ${px.cacheWrite.toLocaleString("en-US")} write / ${px.inputTokens.toLocaleString("en-US")} uncached), $${px.dollars.toFixed(2)}`,
+      );
+      console.log(
+        `Proxy compression: ${px.tokensSaved.toLocaleString("en-US")} input tokens compressed, ${px.cacheDeferred.toLocaleString("en-US")} prefix compaction(s) deferred, ${px.volatilePrefix.toLocaleString("en-US")} volatile prefix hit(s)`,
+      );
+      console.log("");
+    }
     const r = terseReport(gs.db);
     const on = loadConfig().proxy.terse;
     const row = (name: string, a: typeof r.terse) =>

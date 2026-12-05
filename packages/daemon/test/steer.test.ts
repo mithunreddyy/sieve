@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Daemon, shouldSteer, steerable } from "../src/index.ts";
+import { expectedCommandTokens } from "../src/steer.ts";
 import { freshHome, runShim } from "./helpers.ts";
 
 let env: ReturnType<typeof freshHome>;
@@ -70,6 +71,9 @@ describe("which commands may be steered", () => {
   test("the history must promise more than twice the cost of one extra call", () => {
     expect(shouldSteer(3000)).toBe(false);
     expect(shouldSteer(3900)).toBe(true);
+    expect(shouldSteer(3900, 1.35)).toBe(false);
+    expect(expectedCommandTokens({ runs: 1, lastTokens: 9000, totalTokens: 9000 })).toBe(9000);
+    expect(expectedCommandTokens({ runs: 5, lastTokens: 8000, totalTokens: 10000 })).toBe(4700);
   });
 });
 

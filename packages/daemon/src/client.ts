@@ -33,6 +33,8 @@ export class DaemonClient {
   private buf = "";
   private seq = 0;
   private waiting = new Map<string, (r: ReplyFrame) => void>();
+  /** Set once the socket closes: later requests fail fast so callers can reconnect. */
+  private closed = false;
   private constructor(private readonly sock: Socket) {
     sock.setEncoding("utf8");
     sock.on("data", (d: string) => {
@@ -53,6 +55,7 @@ export class DaemonClient {
       }
     });
     const failAll = () => {
+      this.closed = true;
       for (const [id, cb] of this.waiting) {
         cb({
           v: PROTOCOL_VERSION,
@@ -102,6 +105,17 @@ export class DaemonClient {
 
   request(frame: Omit<RequestFrame, "v" | "id">, timeoutMs = 30_000): Promise<ReplyFrame> {
     const id = `c${++this.seq}`;
+    if (this.closed || this.sock.destroyed) {
+      // The daemon went away (idle shutdown, stop, restart) after an earlier request: nothing will
+      // ever answer on this socket, so report it as closed rather than waiting out the timeout.
+      return Promise.resolve({
+        v: PROTOCOL_VERSION,
+        id,
+        ok: false,
+        daemon: "?",
+        error: { code: "internal", message: "connection closed" },
+      });
+    }
     return new Promise((resolve) => {
       const t = setTimeout(() => {
         this.waiting.delete(id);

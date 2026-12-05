@@ -2,7 +2,7 @@ import { queryTerms } from "../search.ts";
 import type { Extractor } from "./types.ts";
 import { compact, lines, plural, share } from "./util.ts";
 
-const MATCH = /^(.+?):(\d+)(?::(\d+))?[:-](.*)$/;
+const MATCH = /^(?!\s+at\s+)(.+?):(\d+)(?::(\d+))?[:-](.*)$/;
 const DECL =
   /\b(function\*?|class|interface|type|enum|struct|trait|impl|def|fn|func|module|namespace|protocol|object|record)\s+([A-Za-z_$][\w$]*)|\b(const|let|var|val)\s+([A-Za-z_$][\w$]*)\s*[:=]\s*(async\s*)?(function|\(|[A-Za-z_$][\w$]*\s*=>)|^\s*([A-Za-z_$][\w$]*)\s*[:=]\s*(async\s+)?function\b/;
 

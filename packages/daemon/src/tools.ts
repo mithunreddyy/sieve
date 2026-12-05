@@ -285,7 +285,9 @@ export async function callTool(
       if (range && range[0]! > range[1]!) return fail("lines: start must not be after end");
       const rng = range ? { from: range[0]!, to: range[1]! } : undefined;
       // What the proxy archived lives in its own project database; look there if this project has no such id.
-      const got = store.get(a.id, rng) ?? ctx.proxyStore()?.get(a.id, rng) ?? null;
+      const localGot = store.get(a.id, rng);
+      if (localGot) store.recordFoldExpansion(a.id);
+      const got = localGot ?? ctx.proxyStore()?.get(a.id, rng) ?? null;
       if (!got) {
         const t = store.tombstone(a.id);
         if (t)
@@ -542,10 +544,26 @@ export async function callTool(
         for (const r of store.foldBreakdown("tool", 5)) lines.push(row(r.key, r));
         lines.push("Saved in the latest sessions:");
         for (const r of store.foldBreakdown("session", 3)) lines.push(row(r.key.slice(0, 12), r));
+        const exp = store.expansionStats();
+        if (exp.expanded > 0) {
+          const pct = Math.round(exp.empiricalRate * 100);
+          const ubPct = Math.round(exp.wilsonUpper95 * 100);
+          const hot = exp.byExtractor.find((x) => x.expanded > 0);
+          lines.push(
+            `Expansion tax (sieve_get re-fetches): ${formatInt(exp.expanded)} of ${formatInt(exp.folds)} folded result(s) (${pct}%, 95% conformal upper bound ${ubPct}%)${hot ? `; top: ${hot.extractor} (${hot.expanded}/${hot.folds})` : ""}.`,
+          );
+        }
       }
       for (const a of ctx.health.agents()) {
         lines.push(
           `Hooks ${a.agent}: last fired ${a.lastHookAt ? ago(a.lastHookAt) : "never"}, p50 ${a.latencyMs.p50} ms, p99 ${a.latencyMs.p99} ms (in daemon).`,
+        );
+      }
+      const px = ctx.global.proxySummary();
+      if (px.calls > 0) {
+        const hitPct = Math.round(px.cacheHitRate * 100);
+        lines.push(
+          `Proxy: ${formatInt(px.calls)} call(s), cache hit ${hitPct}% (${formatInt(px.cacheRead)} read / ${formatInt(px.cacheWrite)} write / ${formatInt(px.inputTokens)} uncached), ${formatInt(px.tokensSaved)} input tokens compressed${px.cacheDeferred ? `, ${formatInt(px.cacheDeferred)} prefix compaction(s) deferred` : ""}.`,
         );
       }
       return ok(lines.join("\n"));

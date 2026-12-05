@@ -11,6 +11,8 @@ export interface ExtractInput {
   intent?: string;
   /** Soft cap in bytes for the body. Failures may exceed it (they are never cut). */
   budget: number;
+  /** Optional per-extractor budget multipliers (e.g. calibrated `{ json: 1.5 }`). */
+  budgetScales?: Readonly<Record<string, number>>;
 }
 
 export interface Extraction {

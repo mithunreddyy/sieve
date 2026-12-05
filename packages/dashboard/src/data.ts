@@ -2,7 +2,15 @@ import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { type Fact, type FactRow, GlobalStore, loadConfig, paths, THRESHOLDS } from "@sieve/core";
+import {
+  type Fact,
+  type FactRow,
+  GlobalStore,
+  loadConfig,
+  paths,
+  THRESHOLDS,
+  wilsonBound,
+} from "@sieve/core";
 import { AuditLog } from "@sieve/guard";
 
 /**
@@ -51,6 +59,15 @@ export interface Snapshot {
     marksAdded: number;
     failedOpen: number;
     dollars: number;
+  } | null;
+  /** Retrieval expansion tax across shortened outputs and 95% Wilson conformal upper bound. */
+  expansion?: { folds: number; expanded: number; rate: number; wilsonUpper95: number };
+  /** Extended proxy compression and prefix-preservation metrics. */
+  proxyDetails?: {
+    deduped: number;
+    cacheDeferred: number;
+    volatilePrefix: number;
+    tokensSaved: number;
   } | null;
   byAgent: Bucket[];
   byTool: Bucket[];
@@ -116,6 +133,7 @@ export function collect(opts: { limit?: number } = {}): Snapshot {
     const receipts: ReceiptRow[] = [];
     const proj: Snapshot["projects"] = [];
     let folds = 0;
+    let expandedFolds = 0;
     let tin = 0;
     let tout = 0;
     let canaries = 0;
@@ -136,6 +154,16 @@ export function collect(opts: { limit?: number } = {}): Snapshot {
           )
           .get() as { n: number; i: number; o: number };
         folds += t.n;
+        const foldCols = new Set(
+          (db.query("PRAGMA table_info(folds)").all() as Array<{ name: string }>).map((c) => c.name),
+        );
+        if (foldCols.has("expanded")) {
+          expandedFolds += (
+            db.query("SELECT COUNT(*) AS n FROM folds WHERE kind <> 'pass' AND expanded > 0").get() as {
+              n: number;
+            }
+          ).n;
+        }
         tin += t.i;
         tout += t.o;
         canaries += (db.query("SELECT COUNT(*) AS n FROM folds WHERE canary = 1").get() as { n: number }).n;
@@ -235,11 +263,19 @@ export function collect(opts: { limit?: number } = {}): Snapshot {
       lastUsedAt: r.last_used_at,
       source: `${r.writer}${r.source_archive_id ? `, from ${r.source_archive_id}` : ""}`,
     }));
+    const proxyCols = new Set(
+      (gs.db.query("PRAGMA table_info(proxy_calls)").all() as Array<{ name: string }>).map((c) => c.name),
+    );
+    const hasExtProxy = proxyCols.has("tokens_saved");
     const pr = gs.db
       .query(
         `SELECT COUNT(*) AS n, COALESCE(SUM(input_tokens),0) AS i, COALESCE(SUM(cache_read),0) AS r, COALESCE(SUM(cache_write),0) AS w,
            COALESCE(SUM(trimmed_bytes),0) AS tb, COALESCE(SUM(folded),0) AS f, COALESCE(SUM(archived),0) AS a,
-           COALESCE(SUM(marks_added),0) AS m, COALESCE(SUM(failed_open IS NOT NULL),0) AS fo, COALESCE(SUM(dollars),0) AS d FROM proxy_calls`,
+           COALESCE(SUM(marks_added),0) AS m, COALESCE(SUM(failed_open IS NOT NULL),0) AS fo, COALESCE(SUM(dollars),0) AS d${
+             hasExtProxy
+               ? ", COALESCE(SUM(deduped),0) AS dd, COALESCE(SUM(cache_deferred),0) AS cd, COALESCE(SUM(volatile_prefix),0) AS vp, COALESCE(SUM(tokens_saved),0) AS ts"
+               : ""
+           } FROM proxy_calls`,
       )
       .get() as {
       n: number;
@@ -252,7 +288,13 @@ export function collect(opts: { limit?: number } = {}): Snapshot {
       m: number;
       fo: number;
       d: number;
+      dd?: number;
+      cd?: number;
+      vp?: number;
+      ts?: number;
     };
+    const expRate = folds > 0 ? expandedFolds / folds : 0;
+    const wilsonUpper95 = wilsonBound(expandedFolds, folds).high;
     const proxy = {
       rate: pr.n && pr.i + pr.r + pr.w > 0 ? Math.round((pr.r / (pr.i + pr.r + pr.w)) * 1000) / 1000 : null,
       summary: pr.n
@@ -264,6 +306,14 @@ export function collect(opts: { limit?: number } = {}): Snapshot {
             marksAdded: pr.m,
             failedOpen: pr.fo,
             dollars: Math.round(pr.d * 100) / 100,
+          }
+        : null,
+      details: pr.n
+        ? {
+            deduped: pr.dd ?? 0,
+            cacheDeferred: pr.cd ?? 0,
+            volatilePrefix: pr.vp ?? 0,
+            tokensSaved: pr.ts ?? 0,
           }
         : null,
     };
@@ -295,6 +345,13 @@ export function collect(opts: { limit?: number } = {}): Snapshot {
       },
       cacheHitRate: proxy.rate,
       proxy: proxy.summary,
+      expansion: {
+        folds,
+        expanded: expandedFolds,
+        rate: folds > 0 ? Number(expRate.toFixed(4)) : 0,
+        wilsonUpper95,
+      },
+      proxyDetails: proxy.details,
       byAgent: merge(agg.agent),
       byTool: merge(agg.tool),
       byExtractor: merge(agg.extractor),
