@@ -87,7 +87,7 @@ function sourceOf(ev: ToolAfter): string {
 
 /** May the agent's result for this tool be replaced with a receipt? */
 function canReplace(caps: AgentCapabilities, ev: ToolAfter, adapter?: Adapter): boolean {
-  if (caps.replace === "none") return false;
+  if (caps.replace === "none" || ev.noReplace) return false;
   // A shape the adapter cannot write a receipt into would be counted as saved yet reach the model whole
   // (found: every WebFetch result, for weeks). Only what can be replaced counts.
   if (adapter?.canReplaceOutput && !adapter.canReplaceOutput(ev.response)) return false;
@@ -447,6 +447,9 @@ function afterTool(
     if (p) recordRead(ctx, store, ref, reader, p, ev.base.cwd, "edit", agent);
   }
   if (ev.output.text.length < THRESHOLDS.passBelow) return;
+  // Sieve's own results are receipts, expansions of archives, or search hits: the daemon already
+  // archived what they show. Archiving them again made sieve_search return its own earlier results.
+  if (ev.tool.server === "sieve") return;
 
   // Secrets are masked once, here: the archive, the rerun diff and the receipt all use the
   // masked text, so a secret can reach neither the database nor the model through Sieve.

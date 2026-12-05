@@ -46,6 +46,11 @@ export type SieveEvent =
       output: ToolOutput;
       /** The agent's own result object, for adapter-specific checks (e.g. was a read whole?). */
       response?: unknown;
+      /**
+       * The agent offers no way to replace this result (Claude Code's PostToolUseFailure): it is
+       * archived and logged, never folded, and no saving is counted for it.
+       */
+      noReplace?: true;
     }
   | { kind: "compact.before"; base: EventBase; trigger: "auto" | "manual" }
   | { kind: "subagent.start"; base: EventBase; subagentType?: string }

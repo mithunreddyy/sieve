@@ -456,6 +456,12 @@ export class ProjectStore {
     f: FileState,
     at = Date.now(),
   ): number {
+    // An edit shows the agent the whole file only if it already had it (a full read or an earlier
+    // edit, in this epoch). Otherwise it knows just the part it changed: record a partial read.
+    if (kind === "edit") {
+      const last = this.lastRead(r, worktree, path);
+      if (!last || (last.kind !== "full" && last.kind !== "edit")) kind = "partial";
+    }
     const prev = this.db
       .query(
         "SELECT COUNT(*) AS n FROM reads WHERE session_id = ? AND context = ? AND path = ? AND worktree = ? AND kind != 'edit'",

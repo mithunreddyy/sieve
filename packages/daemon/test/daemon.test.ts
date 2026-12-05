@@ -91,6 +91,21 @@ describe("hook path through the real Go shim", () => {
     expect((await runShim(read)).stdout).toBe("");
   });
 
+  test("Sieve's own MCP results are not archived again (search would find its own echoes)", async () => {
+    const out = `${bigOutput()}\nown-result marker 7tq`;
+    for (const name of ["sieve_search", "sieve_run", "sieve_get"]) {
+      const own = {
+        ...bashPost(out, project),
+        tool_name: `mcp__plugin_sieve_sieve__${name}`,
+        tool_input: {},
+        tool_response: [{ type: "text", text: out }],
+      };
+      expect((await runShim(own)).stdout).toBe("");
+    }
+    const r = await tool("sieve_get", { id: archiveId(out) });
+    expect(r.isError).toBe(true); // never archived
+  });
+
   test("other MCP tools are folded in their own content shape", async () => {
     const out = bigOutput();
     const r = await runShim({

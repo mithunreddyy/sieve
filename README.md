@@ -213,7 +213,7 @@ Then, inside Claude Code, run `/sieve:install` once. It downloads the release th
 
 **Update:** `claude plugin update sieve@sieve`, then `/sieve:install`. **Remove:** `claude plugin uninstall sieve@sieve`. Your archive, memory and binaries stay in `~/.sieve`; delete that folder to remove them too.
 
-The plugin registers Sieve's 8 hooks, its MCP server (11 tools) and three commands. If you already ran `sieve setup --agents claude-code`, remove that first with `sieve setup --remove --agents claude-code`. If both are installed, the plugin's hooks stay silent and `/sieve:doctor` says so.
+The plugin registers Sieve's 9 hooks, its MCP server (11 tools) and three commands. If you already ran `sieve setup --agents claude-code`, remove that first with `sieve setup --remove --agents claude-code`. If both are installed, the plugin's hooks stay silent and `/sieve:doctor` says so.
 
 Status: the plugin passes `claude plugin validate --strict`, installs into a throwaway Claude Code config, and its hooks have been replayed through the shim and daemon. One headless live Claude Code session loaded it (with `--plugin-dir`, alongside `sieve setup`'s hooks): its MCP server connected, its tools appeared as `mcp__plugin_sieve_sieve__*`, and `sieve_get` through it returned exact lines. The plugin acting on its own, without `sieve setup`'s hooks, has not been run live.
 

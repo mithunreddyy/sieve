@@ -299,7 +299,7 @@ export function missingHooks(settings: HookSettings, agent: string, events: stri
  */
 export function fixFor(agent: string, problems: string[]): string {
   for (const p of problems) {
-    const m = /: (?:run )?((?:\/sieve:|sieve )[^;]+)$/.exec(p);
+    const m = /: (?:run )?((?:\/sieve:|sieve |claude plugin )[^;]+)$/.exec(p);
     if (m) return m[1]!;
   }
   return `sieve setup --agents ${agent}`;

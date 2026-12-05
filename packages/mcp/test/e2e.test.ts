@@ -342,4 +342,145 @@ d("MCP end-to-end (dist/sieve mcp)", () => {
     const hits = filesUnder(home).filter((f) => readFileSync(f).includes(SECRET));
     expect(hits).toEqual([]);
   }, 60_000);
+
+  test("sieve_run background: returns a j_ handle; sieve_get shows it running, then its result", async () => {
+    const c = await connect();
+    try {
+      const r = await call(c, "sieve_run", {
+        language: "shell",
+        code: "sleep 1; echo background-finished",
+        background: true,
+      });
+      expect(r.isError).not.toBe(true);
+      const id = text(r).match(/j_[a-z2-7]+/)?.[0];
+      expect(id).toBeDefined();
+      expect(text(await call(c, "sieve_get", { id: id! }))).toContain("still running");
+      let done = "";
+      for (let i = 0; i < 50 && (done === "" || done.includes("still running")); i++) {
+        await Bun.sleep(100);
+        done = text(await call(c, "sieve_get", { id: id! }));
+      }
+      expect(done).toContain("background-finished");
+      expect(done).not.toContain("still running");
+      const unknown = await call(c, "sieve_get", { id: "j_zzzzzzzz" });
+      expect(unknown.isError).toBe(true);
+      expect(text(unknown)).toContain("No background run j_zzzzzzzz");
+    } finally {
+      await c.close();
+    }
+  }, 60_000);
+
+  test("sieve_schema: a tool the proxy trimmed comes back in full", async () => {
+    // A fake provider, and `sieve proxy` in front of it, both sharing this SIEVE_HOME.
+    const upstream = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({}) });
+    const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+    const port = free.port;
+    free.stop(true);
+    writeFileSync(
+      join(home, "config.toml"),
+      `[proxy]\nanthropic_upstream = "http://127.0.0.1:${upstream.port}"\n`,
+    );
+    const proxy = Bun.spawn([SIEVE, "proxy", "--port", String(port)], {
+      env: { ...process.env, SIEVE_HOME: home },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const description = "Searches the widget catalogue by name and tag. ".repeat(80);
+    try {
+      const reader = proxy.stdout.getReader();
+      let banner = "";
+      while (!banner.includes("Sieve proxy on")) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        banner += new TextDecoder().decode(value);
+      }
+      reader.releaseLock();
+      expect(banner).toContain("Sieve proxy on");
+      const res = await fetch(`http://127.0.0.1:${port}/v1/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-api-key": "test-key" },
+        body: JSON.stringify({
+          model: "claude-x",
+          messages: [{ role: "user", content: "hi" }],
+          tools: [{ name: "widget_search", description, input_schema: { type: "object", properties: {} } }],
+        }),
+      });
+      expect(res.status).toBe(200);
+      const c = await connect();
+      try {
+        let got = "";
+        for (let i = 0; i < 20 && !got.includes(description.trim()); i++) {
+          got = text(await call(c, "sieve_schema", { tool: "widget_search" }));
+          if (!got.includes(description.trim())) await Bun.sleep(100);
+        }
+        expect(JSON.parse(got).description).toBe(description);
+        const missing = text(await call(c, "sieve_schema", { tool: "nope" }));
+        expect(missing).toContain('No trimmed definition stored for "nope"');
+        expect(missing).toContain("widget_search"); // it lists the ones it does have
+      } finally {
+        await c.close();
+      }
+    } finally {
+      proxy.kill();
+      await proxy.exited;
+      upstream.stop(true);
+      rmSync(join(home, "config.toml"), { force: true });
+    }
+  }, 60_000);
+
+  test("sieve_resume: after real Claude Code hooks, it returns the session's goal, error and todos", async () => {
+    const shim = join(REPO, "dist", "sieve-hook");
+    const session = "e2e-resume";
+    const hook = async (event: string, extra: Record<string, unknown>) => {
+      const p = Bun.spawn([shim, "claude-code", event], {
+        stdin: Buffer.from(
+          JSON.stringify({ session_id: session, cwd: project, hook_event_name: event, ...extra }),
+        ),
+        env: { ...process.env, SIEVE_HOME: home, SIEVE_BIN: SIEVE, SIEVE_HOOK_TIMEOUT_MS: "2000" },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      await new Response(p.stdout).text();
+      expect(await p.exited).toBe(0);
+    };
+    await hook("SessionStart", { source: "startup" });
+    await Bun.sleep(300); // a cold daemon answers the first hook late; the next ones must land
+    await hook("SessionStart", { source: "startup" });
+    await hook("UserPromptSubmit", { prompt: "make the zanzibar parser accept empty input" });
+    // A non-zero exit reaches Claude Code's hooks as PostToolUseFailure, with the output in `error` (ADR 0033).
+    await hook("PostToolUseFailure", {
+      tool_name: "Bash",
+      tool_input: { command: "bun test parser" },
+      error:
+        "Exit code 1\nFAIL src/parser.test.ts\nTypeError: Cannot read properties of undefined (reading 'kind')\n    at parseZanzibar (src/parser.ts:41:7)",
+    });
+    await hook("PostToolUse", {
+      tool_name: "TodoWrite",
+      tool_input: {
+        todos: [{ content: "Handle empty zanzibar input", status: "in_progress", activeForm: "x" }],
+      },
+      tool_response: {},
+    });
+    await hook("Stop", {});
+
+    const c = await connect();
+    try {
+      let s = "";
+      for (let i = 0; i < 20 && !s.includes("[sieve state]"); i++) {
+        s = text(await call(c, "sieve_resume", {}));
+        if (!s.includes("[sieve state]")) await Bun.sleep(100);
+      }
+      expect(s).toContain("[sieve state]");
+      expect(s).toContain("make the zanzibar parser accept empty input");
+      expect(s).toContain("[in progress] Handle empty zanzibar input");
+      expect(s).toMatch(/open errors?/);
+      const row = await call(c, "sieve_resume", { seq: 1 });
+      expect(row.isError).not.toBe(true);
+      expect(text(row)).toContain("#1");
+      const none = await call(c, "sieve_resume", { seq: 999 });
+      expect(none.isError).toBe(true);
+    } finally {
+      await c.close();
+    }
+  }, 60_000);
 });

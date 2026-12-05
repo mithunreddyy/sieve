@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fixFor } from "@sieve/adapter-kit";
 import { archiveId } from "@sieve/core";
 import {
   applySetup,
+  EVENTS,
   outputText,
   planSetup,
   render,
@@ -49,6 +51,7 @@ describe("claude-code setup", () => {
     expect(settings.hooks.PostToolUse[1].hooks[0].command).toBe(`${s.opts.shimPath} claude-code PostToolUse`);
     expect(Object.keys(settings.hooks).sort()).toEqual([
       "PostToolUse",
+      "PostToolUseFailure",
       "PreCompact",
       "PreToolUse",
       "SessionEnd",
@@ -147,6 +150,7 @@ describe("claude-code event mapping", () => {
       "UserPromptSubmit",
       "PreToolUse",
       "PostToolUse",
+      "PostToolUseFailure",
       "PreCompact",
       "SubagentStart",
       "Stop",
@@ -156,6 +160,7 @@ describe("claude-code event mapping", () => {
       "session.start",
       "prompt.submit",
       "tool.before",
+      "tool.after",
       "tool.after",
       "compact.before",
       "subagent.start",
@@ -192,6 +197,38 @@ describe("claude-code event mapping", () => {
     const stop = toEvent("Stop", { session_id: "s1", hook_event_name: "Stop" }, 0)!;
     expect(render(stop, { context: "nope" }, {})).toBe("");
     expect(archiveId("x")).toMatch(/^s_/);
+  });
+});
+
+describe("PostToolUseFailure (ADR 0033)", () => {
+  const failed = (extra: Record<string, unknown> = {}) => ({
+    session_id: "s1",
+    hook_event_name: "PostToolUseFailure",
+    tool_name: "Bash",
+    tool_input: { command: "bun test" },
+    error: "Exit code 1\nerror: expected token",
+    ...extra,
+  });
+  test("is a tool.after with the error as its output, marked as not replaceable", () => {
+    const ev = toEvent("PostToolUseFailure", failed(), 0)!;
+    expect(ev).toMatchObject({
+      kind: "tool.after",
+      output: { text: "Exit code 1\nerror: expected token", isError: true },
+      noReplace: true,
+    });
+  });
+  test("a user interrupt is not an error", () => {
+    const ev = toEvent("PostToolUseFailure", failed({ is_interrupt: true }), 0)!;
+    expect(ev.kind === "tool.after" && ev.output.isError).toBe(false);
+  });
+  test("renders under its own event name, with context and never a replaced output", () => {
+    const raw = failed();
+    const ev = toEvent("PostToolUseFailure", raw, 0)!;
+    const out = JSON.parse(render(ev, { replaceOutput: "receipt", context: "note" }, raw));
+    expect(out).toEqual({
+      hookSpecificOutput: { hookEventName: "PostToolUseFailure", additionalContext: "note" },
+    });
+    expect(render(ev, { replaceOutput: "receipt" }, raw)).toBe("");
   });
 });
 
@@ -264,6 +301,30 @@ describe("claude-code through the Sieve plugin", () => {
     });
     writeFileSync(join(s.configDir, "settings.json"), JSON.stringify(settings));
     expect(verifySetup(s.opts)[0]).toContain("sieve setup --remove --agents claude-code");
+  });
+
+  test("an installed plugin copy that misses one of Sieve's hooks is reported as out of date", () => {
+    const s = withPlugin();
+    const install = join(s.dir, "plugin-cache");
+    mkdirSync(join(install, "hooks"), { recursive: true });
+    writeFileSync(
+      join(s.configDir, "plugins", "installed_plugins.json"),
+      JSON.stringify({ version: 2, plugins: { "sieve@sieve": [{ scope: "user", installPath: install }] } }),
+    );
+    const hooksFile = (events: readonly string[]) =>
+      writeFileSync(
+        join(install, "hooks", "hooks.json"),
+        JSON.stringify({ hooks: Object.fromEntries(events.map((e) => [e, []])) }),
+      );
+    hooksFile(EVENTS.filter((e) => e !== "PostToolUseFailure"));
+    expect(verifySetup(s.opts)).toEqual([
+      "the Sieve plugin (sieve@sieve) is out of date: it does not register PostToolUseFailure. Reinstall it, then restart Claude Code: claude plugin uninstall sieve@sieve && claude plugin install sieve@sieve",
+    ]);
+    expect(fixFor("claude-code", verifySetup(s.opts))).toBe(
+      "claude plugin uninstall sieve@sieve && claude plugin install sieve@sieve",
+    );
+    hooksFile(EVENTS);
+    expect(verifySetup(s.opts)).toEqual([]);
   });
 
   test("a disabled plugin counts as not installed", () => {

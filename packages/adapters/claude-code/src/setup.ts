@@ -36,12 +36,13 @@ export const EVENTS = [
   "UserPromptSubmit",
   "PreToolUse",
   "PostToolUse",
+  "PostToolUseFailure",
   "PreCompact",
   "SubagentStart",
   "Stop",
   "SessionEnd",
 ] as const;
-export const TOOL_EVENTS = new Set(["PreToolUse", "PostToolUse"]);
+export const TOOL_EVENTS = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
 const MCP_NAME = "sieve";
 
 function resolveOpts(o: ClaudeSetupOptions) {
@@ -67,6 +68,25 @@ export function sievePlugin(configDir: string, settings: Record<string, unknown>
   }
   const enabled = (settings.enabledPlugins ?? {}) as Record<string, unknown>;
   return Object.keys(installed).find((k) => k.startsWith("sieve@") && enabled[k] !== false) ?? null;
+}
+
+/**
+ * Hook events the installed copy of the plugin registers (its hooks/hooks.json under installPath),
+ * or null when that cannot be read: a copy cached before an event was added misses it.
+ */
+function pluginHookEvents(configDir: string, plugin: string): string[] | null {
+  try {
+    const entry = (
+      readJson(join(configDir, "plugins", "installed_plugins.json")).value.plugins as
+        | Record<string, Array<{ installPath?: unknown }>>
+        | undefined
+    )?.[plugin]?.[0];
+    if (typeof entry?.installPath !== "string") return null;
+    const hooks = readJson(join(entry.installPath, "hooks", "hooks.json")).value.hooks;
+    return hooks && typeof hooks === "object" ? Object.keys(hooks) : null;
+  } catch {
+    return null;
+  }
 }
 
 export const hookCommand = (shimPath: string, event: string) => kitHookCommand(shimPath, AGENT, event);
@@ -138,6 +158,12 @@ export function verifySetup(opts: ClaudeSetupOptions): string[] {
     const bin = o.pluginBinDir ?? join(sieveHome(), "bin");
     if (!existsSync(join(bin, "sieve-hook")) || !existsSync(join(bin, "sieve")))
       problems.push(`the Sieve plugin is installed but its binaries are not (${bin}): run /sieve:install`);
+    const has = pluginHookEvents(o.configDir, plugin);
+    const stale = has ? EVENTS.filter((e) => !has.includes(e)) : [];
+    if (stale.length)
+      problems.push(
+        `the Sieve plugin (${plugin}) is out of date: it does not register ${stale.join(", ")}. Reinstall it, then restart Claude Code: claude plugin uninstall ${plugin} && claude plugin install ${plugin}`,
+      );
     if (missingHooks(settings, AGENT, [...EVENTS]).length < EVENTS.length)
       problems.push(
         `Sieve is registered twice: by the plugin (${plugin}) and by setup's hooks in ${o.settingsFile}. Only setup's hooks act; remove them to use the plugin: sieve setup --remove --agents claude-code`,

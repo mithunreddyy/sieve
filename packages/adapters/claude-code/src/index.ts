@@ -16,6 +16,9 @@ export const HOOK_EVENTS = {
   UserPromptSubmit: "prompt.submit",
   PreToolUse: "tool.before",
   PostToolUse: "tool.after",
+  // A tool that started and failed (ADR 0033). Documented to take additionalContext but not a replaced
+  // result; neither is verified by a live session yet.
+  PostToolUseFailure: "tool.after",
   PreCompact: "compact.before",
   SubagentStart: "subagent.start",
   Stop: "turn.end",
@@ -30,7 +33,7 @@ export const capabilities: AgentCapabilities = {
   contextAt: ["session.start", "prompt.submit", "subagent.start", "tool.after"],
   deny: true,
   ask: true,
-  events: Object.values(HOOK_EVENTS),
+  events: [...new Set(Object.values(HOOK_EVENTS))],
   compaction: "reliable",
   // SessionStart's "compact" matcher fires after every compaction (hooks reference); a canceled /compact sends only PreCompact.
   compactStart: true,
@@ -46,6 +49,9 @@ interface HookInput {
   tool_name?: string;
   tool_input?: unknown;
   tool_response?: unknown;
+  /** PostToolUseFailure: what went wrong (format depends on the tool), and whether the user interrupted. */
+  error?: unknown;
+  is_interrupt?: boolean;
   transcript_path?: string;
   trigger?: string;
   agent_type?: string;
@@ -314,6 +320,26 @@ export function toEvent(eventName: string, raw: unknown, at: number): SieveEvent
         response: input.tool_response,
       };
     }
+    case "PostToolUseFailure":
+      // Archived and logged, never replaced: this event has no way to change what the model sees.
+      // A user interrupt is not marked as an error by the adapter (the session log may still flag
+      // a shell command whose text carries error lines).
+      return {
+        kind: "tool.after",
+        base,
+        tool: toolRef(input.tool_name ?? ""),
+        input: input.tool_input,
+        output: {
+          text:
+            typeof input.error === "string"
+              ? input.error
+              : input.error == null
+                ? ""
+                : JSON.stringify(input.error),
+          isError: input.is_interrupt !== true,
+        },
+        noReplace: true,
+      };
     case "PreCompact":
       return { kind: "compact.before", base, trigger: input.trigger === "manual" ? "manual" : "auto" };
     case "SubagentStart":
@@ -333,12 +359,15 @@ export function toEvent(eventName: string, raw: unknown, at: number): SieveEvent
 
 /** Turn a pipeline reply into the JSON Claude Code reads from the hook's stdout. */
 export function render(event: SieveEvent, reply: SieveReply, raw: unknown): string {
-  const hookEventName = Object.entries(HOOK_EVENTS).find(([, k]) => k === event.kind)?.[0];
+  const failure = event.kind === "tool.after" && event.noReplace === true;
+  const hookEventName = failure
+    ? "PostToolUseFailure"
+    : Object.entries(HOOK_EVENTS).find(([, k]) => k === event.kind)?.[0];
   if (!hookEventName) return "";
   const out: Record<string, unknown> = { hookEventName };
   if (reply.context && capabilities.contextAt.includes(event.kind as never))
     out.additionalContext = reply.context;
-  if (event.kind === "tool.after" && reply.replaceOutput !== undefined) {
+  if (event.kind === "tool.after" && !failure && reply.replaceOutput !== undefined) {
     const replaced = replacementFor((raw as HookInput).tool_response, reply.replaceOutput);
     if (replaced !== undefined) out.updatedToolOutput = replaced;
   }

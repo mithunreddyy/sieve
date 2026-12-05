@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as claudeCode from "@sieve/adapter-claude-code";
+import { archiveId } from "@sieve/core";
 import { Daemon, handleHook } from "../src/index.ts";
 import { ADAPTERS } from "../src/pipeline.ts";
 import { freshHome } from "./helpers.ts";
@@ -82,6 +83,33 @@ describe("cross-call block dedup", () => {
       error: lines("npm ERR! missing peer:", "npm ERR! end"),
     }).stdout;
     expect(out).not.toContain("identical to lines");
+    // The event was handled, not dropped (before ADR 0033 this test passed on an ignored event).
+    const store = daemon.ctx.project(repo).store;
+    expect(store.info(archiveId(lines("npm ERR! missing peer:", "npm ERR! end")))).not.toBeNull();
+  });
+
+  test("PostToolUseFailure: a large failure is archived and logged as an error, never replaced or counted", () => {
+    const store = daemon.ctx.project(repo).store;
+    const big = [
+      ...Array.from({ length: 300 }, (_, i) => `  at frame${i} (src/deep/module${i}.ts:${i + 1}:7)`),
+      "TypeError: Cannot read properties of undefined (reading 'kind')",
+    ].join("\n");
+    const error = `Exit code 1\n${big}`;
+    const { folds, tokensIn } = daemon.ctx.counters;
+    const out = handleHook(daemon.ctx, "claude-code", "PostToolUseFailure", {
+      session_id: "f1",
+      cwd: repo,
+      hook_event_name: "PostToolUseFailure",
+      tool_name: "Bash",
+      tool_input: { command: "bun test parser" },
+      error,
+    }).stdout;
+    expect(out).not.toContain("updatedToolOutput"); // Claude Code has no way to replace it
+    expect(daemon.ctx.counters.folds).toBe(folds);
+    expect(daemon.ctx.counters.tokensIn).toBe(tokensIn); // no saving claimed
+    expect(store.get(archiveId(error))?.text).toBe(error); // searchable and expandable, exactly
+    const row = store.log.row("f1", store.log.lastSeq("f1"));
+    expect(row?.kind).toBe("error");
   });
 
   test("a folded (receipt) output is not indexed", () => {

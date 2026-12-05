@@ -187,6 +187,7 @@ describe("smart reads through Claude Code hooks", () => {
   });
 
   test("the agent's own edits count as known content", async () => {
+    await post("src/small.ts"); // a full read in this epoch first (the last test compacted)
     writeFileSync(join(repo, "src", "small.ts"), "export const port = 9090;\n");
     await runShim(
       base({
@@ -199,6 +200,19 @@ describe("smart reads through Claude Code hooks", () => {
     const d = await pre("src/small.ts");
     expect(d?.permissionDecisionReason).toContain("unchanged since your own edit");
     await pre("src/small.ts"); // consume the decline
+  });
+
+  test("an edit without a full read first does not claim the whole file is in context", async () => {
+    writeFileSync(join(repo, "src", "never-read.ts"), "export const a = 1;\nexport const b = 2;\n");
+    await runShim(
+      base({
+        hook_event_name: "PostToolUse",
+        tool_name: "Edit",
+        tool_input: { file_path: join(repo, "src", "never-read.ts"), old_string: "1", new_string: "1" },
+        tool_response: { filePath: join(repo, "src", "never-read.ts") },
+      }),
+    );
+    expect(await pre("src/never-read.ts")).toBeNull(); // the read goes through: Sieve does not know the file
   });
 });
 
