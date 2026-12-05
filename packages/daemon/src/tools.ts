@@ -512,6 +512,7 @@ export async function callTool(
       );
       // The other side of the ledger: what Sieve itself put in front of the model.
       const inj = store.injectionTotals();
+      let net = all.tokensIn - all.tokensOut;
       const plural = (n: number, w: string, ws = `${w}s`) => `${formatInt(n)} ${n === 1 ? w : ws}`;
       if (inj.context.replies || inj.decision.replies) {
         lines.push(
@@ -519,10 +520,28 @@ export async function callTool(
         );
         const saved = all.tokensIn - all.tokensOut;
         const added = inj.context.tokens + inj.decision.tokens;
-        const net = saved - added;
+        net = saved - added;
         lines.push(
           `Net: ${formatInt(Math.abs(net))} tokens ${net >= 0 ? "fewer" : "MORE"} (${formatInt(saved)} saved on shortened results, minus ${formatInt(added)} added; savings from declined reads are not counted).`,
         );
+      }
+      if (all.results) {
+        const price = ctx.config.stats.input_price_per_mtok;
+        const usd = (Math.abs(net) * price) / 1e6;
+        const money = `$${usd < 1 ? usd.toFixed(4) : usd.toFixed(2)}`;
+        lines.push(
+          `Estimated cost ${net >= 0 ? "avoided" : "added"}: about ${money} (${formatInt(Math.abs(net))} net tokens at $${price} per million input tokens, counted once as fresh input; set [stats] input_price_per_mtok in ~/.sieve/config.toml to your model's price; tokens are counted with a proxy tokenizer, not Claude's).`,
+        );
+      }
+      if (all.results) {
+        const price = ctx.config.stats.input_price_per_mtok;
+        const usd = (n: number) => `$${((n * price) / 1e6).toFixed(4)}`;
+        const row = (k: string, r: { results: number; saved: number }) =>
+          `  ${k}: ${formatInt(r.saved)} tokens (${usd(r.saved)}) over ${plural(r.results, "result")}`;
+        lines.push("Saved by tool (before what Sieve added; same price):");
+        for (const r of store.foldBreakdown("tool", 5)) lines.push(row(r.key, r));
+        lines.push("Saved in the latest sessions:");
+        for (const r of store.foldBreakdown("session", 3)) lines.push(row(r.key.slice(0, 12), r));
       }
       for (const a of ctx.health.agents()) {
         lines.push(

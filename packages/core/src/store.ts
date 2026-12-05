@@ -127,6 +127,21 @@ export class ProjectStore {
     return r;
   }
 
+  /** Tokens saved per tool, or per session (most recent first), over shortened results. */
+  foldBreakdown(
+    by: "tool" | "session",
+    limit: number,
+  ): Array<{ key: string; results: number; saved: number }> {
+    const col = by === "tool" ? "tool" : "session_id";
+    const order = by === "tool" ? "saved DESC" : "MAX(at) DESC";
+    return this.db
+      .query(
+        `SELECT ${col} AS key, COUNT(*) AS results, SUM(tokens_in - tokens_out) AS saved
+         FROM folds WHERE kind IN ('fold','rerun') GROUP BY ${col} ORDER BY ${order} LIMIT ?`,
+      )
+      .all(limit) as Array<{ key: string; results: number; saved: number }>;
+  }
+
   /** Record what Sieve added to the agent's context in one hook reply. */
   recordInjection(r: {
     at: number;

@@ -1,3 +1,4 @@
+export * from "./blockdedup.ts";
 export * from "./chunk.ts";
 export * from "./config.ts";
 export * from "./db.ts";

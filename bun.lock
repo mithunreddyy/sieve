@@ -83,6 +83,15 @@
         "@sieve/protocol": "workspace:*",
       },
     },
+    "packages/adapters/qwen-code": {
+      "name": "@sieve/adapter-qwen-code",
+      "version": "0.1.0",
+      "dependencies": {
+        "@sieve/adapter-kit": "workspace:*",
+        "@sieve/core": "workspace:*",
+        "@sieve/protocol": "workspace:*",
+      },
+    },
     "packages/bench": {
       "name": "@sieve/bench",
       "version": "0.1.0",
@@ -94,6 +103,7 @@
         "@sieve/adapter-gemini-cli": "workspace:*",
         "@sieve/adapter-kit": "workspace:*",
         "@sieve/adapter-opencode": "workspace:*",
+        "@sieve/adapter-qwen-code": "workspace:*",
         "@sieve/core": "workspace:*",
         "@sieve/daemon": "workspace:*",
         "@sieve/protocol": "workspace:*",
@@ -114,6 +124,7 @@
         "@sieve/adapter-kit": "workspace:*",
         "@sieve/adapter-mcp-only": "workspace:*",
         "@sieve/adapter-opencode": "workspace:*",
+        "@sieve/adapter-qwen-code": "workspace:*",
         "@sieve/core": "workspace:*",
         "@sieve/daemon": "workspace:*",
         "@sieve/dashboard": "workspace:*",
@@ -148,6 +159,7 @@
         "@sieve/adapter-gemini-cli": "workspace:*",
         "@sieve/adapter-kit": "workspace:*",
         "@sieve/adapter-opencode": "workspace:*",
+        "@sieve/adapter-qwen-code": "workspace:*",
         "@sieve/core": "workspace:*",
         "@sieve/guard": "workspace:*",
         "@sieve/protocol": "workspace:*",
@@ -243,6 +255,8 @@
     "@sieve/adapter-mcp-only": ["@sieve/adapter-mcp-only@workspace:packages/adapters/mcp-only"],
 
     "@sieve/adapter-opencode": ["@sieve/adapter-opencode@workspace:packages/adapters/opencode"],
+
+    "@sieve/adapter-qwen-code": ["@sieve/adapter-qwen-code@workspace:packages/adapters/qwen-code"],
 
     "@sieve/bench": ["@sieve/bench@workspace:packages/bench"],
 

@@ -12,6 +12,7 @@
     "@sieve/adapter-claude-code": "workspace:*",
     "zod": "^4.6.7",
     "@sieve/adapter-gemini-cli": "workspace:*",
+    "@sieve/adapter-qwen-code": "workspace:*",
     "@sieve/adapter-kit": "workspace:*",
     "@sieve/adapter-opencode": "workspace:*",
     "@sieve/adapter-cursor": "workspace:*",

@@ -1,13 +1,43 @@
-import { loadConfig } from "@sieve/core";
-import { startProxy } from "@sieve/proxy";
+import { GlobalStore, loadConfig, paths } from "@sieve/core";
+import { MIN_ARM_SESSIONS, startProxy, terseReport } from "@sieve/proxy";
+
+/** `sieve proxy report`: the terse-note holdout's measured effect on output tokens (ADR 0028). */
+function report(): number {
+  const gs = new GlobalStore(paths.globalDb());
+  try {
+    const r = terseReport(gs.db);
+    const on = loadConfig().proxy.terse;
+    const row = (name: string, a: typeof r.terse) =>
+      `  ${name.padEnd(8)} ${String(a.sessions).padStart(5)} sessions ${String(a.calls).padStart(7)} calls   ${a.meanOutput.toFixed(1)} output tokens/call`;
+    console.log(`Terse note: ${on ? "on" : "off"} ([proxy] terse in config.toml)`);
+    console.log(row("terse", r.terse));
+    console.log(row("control", r.control));
+    if (!r.difference)
+      console.log(
+        `Not enough data: each arm needs at least ${MIN_ARM_SESSIONS} sessions. No effect is claimed.`,
+      );
+    else {
+      const d = r.difference;
+      const pct = r.control.meanOutput ? (100 * d.mean) / r.control.meanOutput : 0;
+      console.log(
+        `Difference (terse − control): ${d.mean.toFixed(1)} tokens/call (${pct.toFixed(1)}%), 95% interval ${d.low.toFixed(1)} to ${d.high.toFixed(1)}.`,
+      );
+      if (d.low <= 0 && d.high >= 0) console.log("The interval includes zero: no measured effect yet.");
+    }
+    return 0;
+  } finally {
+    gs.close();
+  }
+}
 
 /** `sieve proxy [--port N]` (slice 10): the local gateway. Runs until stopped. */
 
 export async function proxyCommand(args: string[]): Promise<number> {
+  if (args[0] === "report") return report();
   const i = args.indexOf("--port");
   const port = i === -1 ? undefined : Number(args[i + 1]);
   if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
-    console.error("usage: sieve proxy [--port N]");
+    console.error("usage: sieve proxy [--port N] | sieve proxy report");
     return 2;
   }
   const cfg = loadConfig();

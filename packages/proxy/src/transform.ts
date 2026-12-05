@@ -21,6 +21,33 @@ export interface ProxyLimits {
   addCacheMarks: boolean;
   foldHistory: boolean;
   trimTools: boolean;
+  /** Append TERSE_NOTE to the system prompt (Anthropic; ADR 0028). */
+  terse?: boolean;
+}
+
+/**
+ * The terse-output note (ADR 0028). A fixed string: the same bytes on every request, appended at the
+ * end of the system prompt and before Sieve's cache mark, so the cached prefix stays stable.
+ */
+export const TERSE_NOTE =
+  "Keep replies short: lead with the answer or the action, do not restate the request, earlier context or tool output, and skip closing summaries unless asked.";
+
+/**
+ * The holdout arm of a conversation: a hash of its system prompt and first message, so every request
+ * of one conversation lands in the same arm, whatever the session key falls back to.
+ */
+export function terseArm(body: Json, holdout: number): "terse" | "control" {
+  const seed = JSON.stringify(body?.system ?? "") + JSON.stringify(body?.messages?.[0] ?? "");
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 0x01000193);
+  return (h >>> 0) / 2 ** 32 < holdout ? "control" : "terse";
+}
+
+function appendTerse(body: Json): void {
+  if (typeof body.system === "string" && body.system.length) body.system = `${body.system}\n\n${TERSE_NOTE}`;
+  else if (Array.isArray(body.system) && body.system.length)
+    body.system.push({ type: "text", text: TERSE_NOTE });
+  else body.system = TERSE_NOTE;
 }
 
 /** What the transforms need from the archive. Implemented over a ProjectStore in the server. */
@@ -397,6 +424,7 @@ export function transformAnthropic(
   const st = fresh();
   if (lim.trimTools) trimAnthropicTools(body, lim.trimDescriptionBytes, st);
   history(body, anthropicSlots(body), lim, a, st, opts.force ?? 0);
+  if (lim.terse) appendTerse(body);
   if (lim.addCacheMarks) st.marksAdded = addCacheMarks(body);
   return { body, stats: st };
 }

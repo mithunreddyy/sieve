@@ -208,6 +208,57 @@ describe("sieve_stats", () => {
     }
   });
 
+  test("the net saving is priced from [stats] input_price_per_mtok, and an overspend is said to be one", async () => {
+    const { d, call } = await start("[stats]\ninput_price_per_mtok = 5\n");
+    try {
+      const { store } = d.ctx.project(project);
+      store.db.run("DELETE FROM folds");
+      store.db.run("DELETE FROM injections");
+      const base = { agent: "claude-code", tool: "Bash", sessionId: "s" };
+      store.recordFold({ ...base, at: Date.UTC(2026, 9, 1), kind: "fold", tokensIn: 1000, tokensOut: 100 });
+      const inj = (at: number, tokens: number) =>
+        store.recordInjection({
+          at,
+          sessionId: "s",
+          agent: "claude-code",
+          event: "prompt.submit",
+          kind: "context",
+          tokens,
+        });
+      inj(1, 200);
+      expect((await call("sieve_stats", {})).text).toContain(
+        "Estimated cost avoided: about $0.0035 (700 net tokens at $5 per million input tokens",
+      );
+      inj(2, 2000);
+      expect((await call("sieve_stats", {})).text).toContain(
+        "Estimated cost added: about $0.0065 (1,300 net tokens",
+      );
+    } finally {
+      await d.stop();
+    }
+  });
+
+  test("savings are broken down by tool and by recent session, priced the same way", async () => {
+    const { d, call } = await start("[stats]\ninput_price_per_mtok = 10\n");
+    try {
+      const { store } = d.ctx.project(project);
+      store.db.run("DELETE FROM folds");
+      store.db.run("DELETE FROM injections");
+      const f = (tool: string, sessionId: string, at: number, tokensIn: number, tokensOut: number) =>
+        store.recordFold({ agent: "claude-code", tool, sessionId, at, kind: "fold", tokensIn, tokensOut });
+      f("Bash", "sess-old", 1, 5000, 500);
+      f("Bash", "sess-new", 3, 3000, 300);
+      f("WebFetch", "sess-new", 4, 1000, 100);
+      const t = (await call("sieve_stats", {})).text;
+      expect(t).toContain("  Bash: 7,200 tokens ($0.0720) over 2 results");
+      expect(t).toContain("  WebFetch: 900 tokens ($0.0090) over 1 result");
+      expect(t.indexOf("sess-new: 3,600")).toBeGreaterThan(-1);
+      expect(t.indexOf("sess-new: 3,600")).toBeLessThan(t.indexOf("sess-old: 4,500"));
+    } finally {
+      await d.stop();
+    }
+  });
+
   test("with nothing shortened yet it says so", async () => {
     const { d, call } = await start("");
     try {

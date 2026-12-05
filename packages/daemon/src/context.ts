@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   applyPurge,
+  BlockIndex,
   type Config,
   GlobalStore,
   loadConfig,
@@ -72,6 +73,22 @@ export class DaemonContext {
   };
   /** Reads declined once (key → expiry); the same read repeated before expiry goes through. */
   readonly declines = new Map<string, number>();
+  /**
+   * Outputs each reader received whole, for cross-call block dedup (ADR 0027): session|context|epoch
+   * → index. In memory only (a restart starts empty) and bounded: the oldest reader is dropped.
+   */
+  readonly blockIndex = new Map<string, BlockIndex>();
+  blocksFor(key: string): BlockIndex {
+    let idx = this.blockIndex.get(key);
+    if (idx) {
+      this.blockIndex.delete(key);
+    } else {
+      idx = new BlockIndex();
+      if (this.blockIndex.size >= 32) this.blockIndex.delete(this.blockIndex.keys().next().value!);
+    }
+    this.blockIndex.set(key, idx);
+    return idx;
+  }
   /** Last user prompt per session: the intent for smart reads. */
   readonly lastPrompt = new Map<string, string>();
   /** Sessions whose transcript was already read for a missed prompt (once each). */

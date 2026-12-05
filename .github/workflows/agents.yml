@@ -26,6 +26,7 @@ jobs:
         include:
           - { agent: claude-code, install: "npm i -g @anthropic-ai/claude-code", key: ANTHROPIC_API_KEY }
           - { agent: gemini-cli, install: "npm i -g @google/gemini-cli", key: GEMINI_API_KEY }
+          - { agent: qwen-code, install: "npm i -g @qwen-code/qwen-code", key: OPENAI_API_KEY }
           - { agent: codex, install: "npm i -g @openai/codex", key: OPENAI_API_KEY }
           - { agent: copilot-cli, install: "npm i -g @github/copilot", key: COPILOT_GITHUB_TOKEN }
           - { agent: opencode, install: "npm i -g opencode-ai", key: ANTHROPIC_API_KEY }

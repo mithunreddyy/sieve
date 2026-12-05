@@ -6,6 +6,7 @@ import * as copilot from "@sieve/adapter-copilot-cli";
 import * as cursor from "@sieve/adapter-cursor";
 import * as gemini from "@sieve/adapter-gemini-cli";
 import * as opencode from "@sieve/adapter-opencode";
+import * as qwen from "@sieve/adapter-qwen-code";
 import type { AgentCapabilities } from "@sieve/protocol";
 import type { E2EResult } from "./agent-e2e.ts";
 
@@ -43,6 +44,14 @@ export const ROWS: Row[] = [
     caps: gemini.capabilities,
     source: "Gemini CLI 0.65.0 (bundled docs and source)",
     reads: "outline only (compaction is not detectable)",
+  },
+  {
+    agent: "qwen-code",
+    name: "Qwen Code",
+    integration: "hooks in settings.json + MCP",
+    caps: qwen.capabilities,
+    source: "Qwen Code 0.26.0 (installed) and its hooks documentation",
+    reads: "outline, whole-read detection from the truncation note",
   },
   {
     agent: "opencode",

@@ -13,6 +13,7 @@
     "@sieve/mcp": "workspace:*",
     "@sieve/adapter-claude-code": "workspace:*",
     "@sieve/adapter-gemini-cli": "workspace:*",
+    "@sieve/adapter-qwen-code": "workspace:*",
     "@sieve/adapter-kit": "workspace:*",
     "@sieve/adapter-opencode": "workspace:*",
     "@sieve/adapter-cursor": "workspace:*",

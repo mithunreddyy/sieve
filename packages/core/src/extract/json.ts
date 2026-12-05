@@ -1,3 +1,7 @@
+import { intentTerms } from "../intent.ts";
+import { queryTerms } from "../search.ts";
+import { byteLength } from "../text.ts";
+import { crushArray, describeCrush, renderCrushed } from "./crush.ts";
 import type { Extractor } from "./types.ts";
 import { compact, plural } from "./util.ts";
 
@@ -26,9 +30,31 @@ export function shape(v: unknown, depth = 0): string {
   return v === null ? "null" : typeof v;
 }
 
+/** The longest array of objects within two levels of the root, if it is long enough to shorten. */
+function mainArray(v: unknown, depth = 0): unknown[] | null {
+  let best: unknown[] | null = null;
+  const consider = (a: unknown[] | null) => {
+    if (a && (!best || a.length > best.length)) best = a;
+  };
+  if (Array.isArray(v)) {
+    const sample = v.slice(0, 50);
+    if (
+      v.length > MAX_ITEMS &&
+      sample.filter((x) => x && typeof x === "object" && !Array.isArray(x)).length >= sample.length * 0.8
+    )
+      consider(v);
+    if (depth < 2) for (const x of sample) consider(mainArray(x, depth + 1));
+  } else if (v && typeof v === "object" && depth < 2) {
+    for (const x of Object.values(v)) consider(mainArray(x, depth + 1));
+  }
+  return best;
+}
+
 /**
- * Keep every key. Arrays over 20 items keep the first 3 and the last, with a count of what
- * was skipped; strings over 600 characters are cut with their length stated.
+ * Keep every key. The longest array of objects keeps its error items, items matching the tool
+ * call's intent or pattern, outliers and a head sample, sized to the budget (crush.ts). Other
+ * arrays over 20 items keep the first 3 and the last, with a count of what was skipped; strings
+ * over 600 characters are cut with their length stated.
  */
 export const json: Extractor = {
   id: "json",
@@ -42,7 +68,7 @@ export const json: Extractor = {
       return 0;
     }
   },
-  extract({ text }) {
+  extract({ text, intent, pattern, budget }) {
     let value: unknown;
     try {
       value = JSON.parse(text);
@@ -52,8 +78,11 @@ export const json: Extractor = {
     let items = 0;
     let arrays = 0;
     let strings = 0;
+    const main = mainArray(value);
+    let crushed: ReturnType<typeof crushArray> | null = null;
     const reduce = (v: unknown): unknown => {
       if (Array.isArray(v)) {
+        if (v === main && crushed) return renderCrushed(crushed, v.length);
         if (v.length <= MAX_ITEMS) return v.map(reduce);
         arrays++;
         items += v.length - KEEP_HEAD - 1;
@@ -71,16 +100,36 @@ export const json: Extractor = {
       }
       return v;
     };
+    if (main) {
+      // Joined names ("cross-spawn", "src/app.ts") are stronger anchors than their parts.
+      const joined = (s?: string) =>
+        s?.toLowerCase().match(/[\p{L}\p{N}_]+(?:[-./:@][\p{L}\p{N}_]+)+/gu) ?? [];
+      const anchors = [
+        ...joined(intent),
+        ...joined(pattern),
+        ...intentTerms(intent, true),
+        ...(pattern ? queryTerms(pattern).filter((t) => t.length >= 3) : []),
+      ];
+      crushed = crushArray(main, { anchors, budget: Math.max(512, budget - 256), reduce });
+    }
     const reduced = reduce(value);
+    const doc = JSON.stringify(reduced, null, 1);
+    const sketch = `shape: ${shape(value)}`;
+    // With a crushed array the kept items come first and the shape last: an over-budget body is cut
+    // from the end, and the items are what the task needs (ADR 0022's JSON loss).
+    const body = crushed
+      ? [crushed.summary && `items: ${crushed.summary}`, doc, sketch].filter(Boolean).join("\n")
+      : `${sketch}\n${doc}`;
     return {
       extractor: "json",
-      body: `shape: ${shape(value)}\n${JSON.stringify(reduced, null, 1)}`,
+      body: crushed && byteLength(body) > budget ? body.slice(0, body.length - sketch.length - 1) : body,
       dropped: compact([
+        crushed && main && describeCrush(crushed, main.length),
         items > 0 && `${plural(items, "array item")} from ${plural(arrays, "long array")}`,
         strings > 0 && `the tails of ${plural(strings, "long string")}`,
         "indentation",
       ]),
-      keptVerbatim: false,
+      keptVerbatim: !!crushed && crushed.errors > 0,
     };
   },
 };

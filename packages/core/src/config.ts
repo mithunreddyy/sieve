@@ -34,6 +34,16 @@ export const Config = z
       })
       .strict()
       .default({ retention_days: 0 }),
+    stats: z
+      .object({
+        /**
+         * USD per million input tokens, used only to turn saved tokens into a dollar estimate in `sieve stats`.
+         * Set it to your model's price; the default is a mid-range model's list price, not yours.
+         */
+        input_price_per_mtok: z.number().min(0).max(1000).default(3),
+      })
+      .strict()
+      .default({ input_price_per_mtok: 3 }),
     fetch: z
       .object({
         /**
@@ -179,6 +189,12 @@ export const Config = z
         day_dollars: z.number().min(0).default(0),
         /** Refuse requests once a cap is reached. Off: only warn. */
         hard_stop: z.boolean().default(false),
+        /**
+         * Anthropic only: append a fixed "answer tersely" note to the system prompt (ADR 0028). A share
+         * of conversations (`terse_holdout`) never gets it, so `sieve proxy report` can measure the effect.
+         */
+        terse: z.boolean().default(false),
+        terse_holdout: z.number().min(0).max(0.5).default(0.1),
       })
       .strict()
       .default({
@@ -202,6 +218,8 @@ export const Config = z
         session_dollars: 0,
         day_dollars: 0,
         hard_stop: false,
+        terse: false,
+        terse_holdout: 0.1,
       }),
     skills: z
       .object({

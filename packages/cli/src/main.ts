@@ -11,6 +11,7 @@ import * as gemini from "@sieve/adapter-gemini-cli";
 import { type AgentSetup, applySetup, fixFor, restoreBackup } from "@sieve/adapter-kit";
 import { mcpOnlySetups } from "@sieve/adapter-mcp-only";
 import * as opencode from "@sieve/adapter-opencode";
+import * as qwen from "@sieve/adapter-qwen-code";
 import { GlobalStore, loadConfig, paths } from "@sieve/core";
 import { Daemon, DaemonClient } from "@sieve/daemon";
 import { PROTOCOL_VERSION, SIEVE_VERSION, type StatusReport, type ToolResult } from "@sieve/protocol";
@@ -19,7 +20,7 @@ import { dashCommand, tuiCommand } from "./dash.ts";
 import { guardCommand, guardStatusLine } from "./guard.ts";
 import { runHook } from "./hook.ts";
 import { memoryCommand, memoryStatusLine } from "./memory.ts";
-import { notifyProblems } from "./notify.ts";
+import { notifyProblems, staleHooks } from "./notify.ts";
 import { proxyCommand } from "./proxy.ts";
 import { purgeCommand } from "./purge.ts";
 import { serviceCommand } from "./service.ts";
@@ -97,6 +98,7 @@ function shimVersion(path: string): string | null {
 const SETUPS: AgentSetup[] = [
   claude.setupSpec as AgentSetup,
   gemini.setupSpec as AgentSetup,
+  qwen.setupSpec as AgentSetup,
   opencode.setupSpec as AgentSetup,
   cursor.setupSpec as AgentSetup,
   codex.setupSpec as AgentSetup,
@@ -471,7 +473,7 @@ async function setup(args: string[]): Promise<number> {
 
 const HELP = `sieve ${SIEVE_VERSION} — local context engine for coding agents
 
-  sieve setup [--agents claude-code,gemini-cli,opencode,cursor,codex,copilot-cli|all|detect] [--dry-run] [--remove] [--restore <backup-dir>] [--shim <path>]
+  sieve setup [--agents claude-code,gemini-cli,qwen-code,opencode,cursor,codex,copilot-cli|all|detect] [--dry-run] [--remove] [--restore <backup-dir>] [--shim <path>]
   sieve status [--json]          daemon, connected agents, hook health, misses
   sieve doctor                   checks with a fix for each failure
   sieve guard check <command>|--read <path>|--write <path>|--url <url>   what the rules say, and why
@@ -536,7 +538,16 @@ async function main(argv: string[]): Promise<number> {
     case "proxy":
       return proxyCommand(args);
     case "notify-check": {
-      const problems = setupChecks().filter((c) => c.problems.length);
+      const checks = setupChecks();
+      // Hooks that went quiet need the daemon's record of when each agent last called in. Never start it for this.
+      let quiet: ReturnType<typeof staleHooks> = [];
+      const dc = await DaemonClient.connect({ autostart: false });
+      if (dc) {
+        const r = await dc.request({ type: "status" });
+        dc.close();
+        if (r.ok) quiet = staleHooks(checks, (r.result as StatusReport).agents);
+      }
+      const problems = [...checks.filter((c) => c.problems.length), ...quiet];
       if (bool(args, "--dry-run")) {
         for (const c of problems) for (const p of c.problems) console.log(`${c.agent}: ${p}`);
         if (!problems.length) console.log("Every detected agent points at Sieve.");

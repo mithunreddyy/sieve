@@ -40,7 +40,7 @@ export function serveDashboard(opts: { port?: number } = {}): Dash {
         "cache-control": "no-store",
         "x-content-type-options": "nosniff",
         "content-security-policy":
-          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'",
+          "default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'",
         "referrer-policy": "no-referrer",
       };
       if (!authed) headers["set-cookie"] = `sieve_dash=${token}; HttpOnly; SameSite=Strict; Path=/`;

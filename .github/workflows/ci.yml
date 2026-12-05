@@ -120,7 +120,7 @@ jobs:
         run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null .
 
   sandbox-linux:
-    name: sandbox on Linux (bubblewrap) -- NOT YET RUN
+    name: sandbox on Linux (bubblewrap; a real backend is required)
     runs-on: ubuntu-latest
     needs: quality
     steps:

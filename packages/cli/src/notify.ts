@@ -66,3 +66,29 @@ export function notifyProblems(
   writeFileSync(file, JSON.stringify([...now]));
   return sent;
 }
+
+export const STALE_DAYS = 7;
+
+/**
+ * Agents whose config still points at Sieve but whose hooks have gone quiet: the agent may have been
+ * updated, its hooks switched off in a way setup cannot see, or it was simply not used. Only an agent that
+ * has fired before is reported (a brand new setup has nothing to compare with), and the wording names the
+ * check to run, not a re-run of setup, since the config is fine.
+ */
+export function staleHooks(
+  checks: Array<{ agent: string; problems: string[] }>,
+  seen: Array<{ agent: string; lastHookAt: number | null }>,
+  now = Date.now(),
+): Array<{ agent: string; problems: string[] }> {
+  const out: Array<{ agent: string; problems: string[] }> = [];
+  for (const c of checks) {
+    if (c.problems.length) continue; // already reported as a config problem
+    const last = seen.find((a) => a.agent === c.agent)?.lastHookAt;
+    if (last && now - last > STALE_DAYS * 86_400_000)
+      out.push({
+        agent: c.agent,
+        problems: [`hooks are registered but have not fired in ${STALE_DAYS} days: run sieve doctor`],
+      });
+  }
+  return out;
+}

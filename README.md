@@ -1,8 +1,10 @@
+<p align="center"><img src="assets/logo/concept-hex/sieve-hex.svg" width="140" alt="Sieve logo: a sphere of hexagon cells"></p>
+
 # Sieve
 
 Sieve is a local context engine for AI coding agents, licensed under Apache-2.0. A daemon on your machine archives large tool output and gives the agent a short receipt instead. It also lets the agent search everything it has seen and expand any archived output back to the exact original bytes. Nothing leaves your machine.
 
-**Status: pre-1.0.** Slices 1 to 11 are built and tested; slice 12 is partly built. Verified live with Claude Code only, in small headless sessions (see [Results](#results)); every other adapter is "preview" (written from documentation or installed sources, never run in a live session). `sieve_run` is sandboxed on macOS only: the Linux sandbox failed its first real CI run, is fixed, and has not been re-verified. The results below are small runs on one cheap model: a direction, not a guarantee. [PLAN.md](PLAN.md) is the honest list of what is built and what is not; [docs/threat-model.md](docs/threat-model.md) says where each protection stops.
+**Status: pre-1.0.** Slices 1 to 11 are built and tested; slice 12 is built as far as it can be checked here (see [PLAN.md](PLAN.md) for what is not). Verified live with Claude Code only, in small headless sessions (see [Results](#results)); every other adapter is "preview" (written from documentation or installed sources, never run in a live session). `sieve_run` is sandboxed on macOS (Seatbelt) and on Linux (bubblewrap, passing the sandbox tests on a GitHub runner); Windows has no sandbox. The results below are small runs on one cheap model: a direction, not a guarantee. [PLAN.md](PLAN.md) is the honest list of what is built and what is not; [docs/threat-model.md](docs/threat-model.md) says where each protection stops.
 
 ## How it works
 
@@ -170,7 +172,7 @@ Each step is something the benchmark found, then fixed. The earlier runs used a 
 - **Correctness held (50 of 50 per arm), but only on these tasks**, which have one checkable answer. Nothing here measures whether a receipt ever misleads an agent on open-ended work.
 - **Large Bash output (over about 30 KB) saves close to nothing in Claude Code**, because Claude Code already shows a 2 KB preview. The savings are in the 4–30 KB band, in WebFetch and MCP results, and in smart reads (replayed, not yet measured in the live runs).
 - **Cost is in dollars as reported by Claude Code for Haiku**; token counts in the replay use a proxy tokenizer.
-- **Other agents, and Linux isolation.** Only Claude Code has been run live. Every other adapter is "preview". The Linux sandbox failed its first real run in CI (a denied folder inside the project was readable); it is fixed and covered by ordering tests, but no Linux run has passed since, so do not rely on Linux isolation.
+- **Other agents, and Linux isolation.** Only Claude Code has been run live. Every other adapter is "preview". The Linux sandbox (bubblewrap) failed its first real run in CI (a denied folder inside the project was readable), was fixed, and now passes the sandbox tests on a GitHub runner. That shows the behaviours those tests try (denied folders unreadable, writes limited to the project, network off), on that runner's kernel; it is one runner image, not every distribution. The Landlock fallback has never run, and Windows has no sandbox.
 - **No comparison with other context tools** was run, so no claim is made about them.
 
 ### Reproduce
@@ -191,7 +193,7 @@ The raw per-run results (cost, tokens, turns, correctness, every tool call) are 
 ## Removing data, and indexing web pages
 - `sieve purge --session <id> | --project | --older-than <days>` removes archived output. It is a dry run until you add `--yes`, and it says "removed" only after compacting the database. Memory facts, exports and backups are not touched. By default nothing is ever removed; `[archive] retention_days = N` in `~/.sieve/config.toml` removes items unread for N days, and an id that was removed says so when expanded instead of failing as unknown.
 - `sieve_index` can fetch a web page (`url`), but only if you set `[fetch] enabled = true`. It reads https pages on public hosts only, connects to the address it checked, re-checks every redirect, and stores the page as untrusted text. See [docs/adr/0019-indexing-a-web-page.md](docs/adr/0019-indexing-a-web-page.md).
-- `sieve stats` reports all-time totals for the project as well as the current daemon's.
+- `sieve stats` (or `/sieve:stats` in Claude Code) reports all-time totals for the project, the net tokens saved after what Sieve itself added, and an **estimated** dollar figure: net tokens times `[stats] input_price_per_mtok` (default $3 per million, set it to your model's price in `~/.sieve/config.toml`). It counts each saved token once as fresh input, with a proxy tokenizer; later turns re-read context at cache prices, so treat it as an order of magnitude, not an invoice.
 
 ## Claude Code plugin
 The marketplace is on GitHub, but no release has been published, so `/sieve:install` has nothing to download yet (it would get a 404). Until v0.1.0 is released, install the plugin and then use a local build: `/sieve:install --from <folder with sieve and sieve-hook>`.
@@ -217,6 +219,8 @@ Status: the plugin passes `claude plugin validate --strict`, installs into a thr
 
 ## Install a release
 No release has been published yet. Each release will ship, for macOS (arm64, x64) and Linux (x64, arm64), an archive with `sieve` and `sieve-hook`, the bare `sieve` binary for upgrades, and a `SHA256SUMS` file. There is no Windows release: its daemon transport is not built.
+
+**One command** (once a release exists): `curl -fsSL https://raw.githubusercontent.com/mithunreddyy/sieve/main/install.sh | sh`. [install.sh](install.sh) downloads the archive for your machine and the release's `SHA256SUMS`, refuses to install if they disagree or the new binary does not run, and puts `sieve` and `sieve-hook` in `~/.sieve/bin`. It does not edit your shell profile, change your PATH or configure any agent; it prints `sieve setup --dry-run` as the next step. Read it first if you like: it is one short file. The same steps by hand:
 
 ```sh
 curl -LO https://github.com/mithunreddyy/sieve/releases/download/v0.1.0/sieve-0.1.0-darwin-arm64.tar.gz

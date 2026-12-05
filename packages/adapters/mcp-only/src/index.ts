@@ -10,6 +10,7 @@ import {
   readJson,
   readJsonc,
 } from "@sieve/adapter-kit";
+import { gooseSpec } from "./goose.ts";
 
 /**
  * Agents that Sieve reaches through MCP only (slice 12): Zed and Kiro. They get Sieve's tools
@@ -116,4 +117,6 @@ function make(spec: Spec): AgentSetup<McpOnlyOptions> {
 
 export const zedSetup = make(SPECS[0]!);
 export const kiroSetup = make(SPECS[1]!);
-export const mcpOnlySetups: AgentSetup<McpOnlyOptions>[] = [zedSetup, kiroSetup];
+export const gooseSetup = gooseSpec(INSTRUCTION_SNIPPET);
+export const mcpOnlySetups: AgentSetup<McpOnlyOptions>[] = [zedSetup, kiroSetup, gooseSetup];
+export { gooseConfigPath, planGoose, verifyGoose } from "./goose.ts";

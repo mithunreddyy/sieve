@@ -14,6 +14,7 @@ import {
   type ProxyLimits,
   parseTooLong,
   type Stats,
+  terseArm,
   transformAnthropic,
   transformGemini,
   transformOpenAI,
@@ -49,6 +50,8 @@ interface CallRecord {
   stats?: Stats;
   retried?: string;
   failedOpen?: string;
+  /** The terse-note holdout arm (ADR 0028), when the experiment is on. */
+  arm?: "terse" | "control";
 }
 type Recorder = (r: CallRecord) => void;
 
@@ -62,6 +65,67 @@ const limitsOf = (c: Config["proxy"]): ProxyLimits => ({
   foldHistory: c.fold_history,
   trimTools: c.trim_tools,
 });
+
+export interface ArmStats {
+  sessions: number;
+  calls: number;
+  /** Mean over sessions of each session's mean output tokens per call. */
+  meanOutput: number;
+}
+export interface TerseReport {
+  terse: ArmStats;
+  control: ArmStats;
+  /** terse − control mean output tokens per call, with a 95% interval (Welch), or null below MIN_ARM_SESSIONS. */
+  difference: { mean: number; low: number; high: number } | null;
+}
+export const MIN_ARM_SESSIONS = 20;
+
+/**
+ * The terse-note holdout (ADR 0028): output tokens per call in each arm, over successful calls that
+ * generated something (a cache pre-warm with max_tokens 0 says nothing about verbosity). Sessions
+ * are the unit: calls within one conversation are not independent.
+ */
+export function terseReport(db: Database): TerseReport {
+  const rows = db
+    .query(
+      `SELECT arm, session, COUNT(*) AS calls, AVG(output_tokens) AS mean FROM proxy_calls
+       WHERE arm IS NOT NULL AND status = 200 AND output_tokens > 0 GROUP BY arm, session`,
+    )
+    .all() as Array<{ arm: "terse" | "control"; session: string; calls: number; mean: number }>;
+  const arm = (a: "terse" | "control") => {
+    const xs = rows.filter((r) => r.arm === a);
+    const m = xs.length ? xs.reduce((s, r) => s + r.mean, 0) / xs.length : 0;
+    const v = xs.length > 1 ? xs.reduce((s, r) => s + (r.mean - m) ** 2, 0) / (xs.length - 1) : 0;
+    return {
+      stats: { sessions: xs.length, calls: xs.reduce((s, r) => s + r.calls, 0), meanOutput: m },
+      v,
+      n: xs.length,
+    };
+  };
+  const t = arm("terse");
+  const c = arm("control");
+  let difference: TerseReport["difference"] = null;
+  if (t.n >= MIN_ARM_SESSIONS && c.n >= MIN_ARM_SESSIONS) {
+    const se2t = t.v / t.n;
+    const se2c = c.v / c.n;
+    const se = Math.sqrt(se2t + se2c);
+    const df = (se2t + se2c) ** 2 / (se2t ** 2 / (t.n - 1) + se2c ** 2 / (c.n - 1) || 1);
+    const mean = t.stats.meanOutput - c.stats.meanOutput;
+    const q = tQuantile975(df);
+    difference = { mean, low: mean - q * se, high: mean + q * se };
+  }
+  return { terse: t.stats, control: c.stats, difference };
+}
+
+/** The two-sided 95% quantile of Student's t (Cornish–Fisher; within 0.01 of tables for df ≥ 3). */
+function tQuantile975(df: number): number {
+  if (!Number.isFinite(df) || df > 1e6) return 1.96;
+  const z = 1.959964;
+  const g1 = (z ** 3 + z) / 4;
+  const g2 = (5 * z ** 5 + 16 * z ** 3 + 3 * z) / 96;
+  const g3 = (3 * z ** 7 + 19 * z ** 5 + 17 * z ** 3 - 15 * z) / 384;
+  return z + g1 / df + g2 / df ** 2 + g3 / df ** 3;
+}
 
 /** The archive behind the proxy: its own project database, so `sieve_get` can expand what it archived. */
 export function proxyArchiver(store: ProjectStore): Archiver {
@@ -320,8 +384,8 @@ export function startProxy(opts: ProxyOptions = {}): Proxy {
     try {
       db.run(
         `INSERT INTO proxy_calls (at, provider, model, session, status, input_tokens, cache_read, cache_write, output_tokens,
-           trimmed_bytes, folded, archived, marks_added, retried, failed_open, dollars)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           trimmed_bytes, folded, archived, marks_added, retried, failed_open, dollars, arm)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           Date.now(),
           r.provider,
@@ -339,6 +403,7 @@ export function startProxy(opts: ProxyOptions = {}): Proxy {
           r.retried ?? null,
           r.failedOpen ?? null,
           dollarsFor(r.usage, pc),
+          r.arm ?? null,
         ],
       );
       for (const s of r.stats?.schemas ?? []) {
@@ -418,9 +483,11 @@ export function startProxy(opts: ProxyOptions = {}): Proxy {
         budgetNote = b.note;
       } catch {}
 
+      // The arm comes from the request as the client sent it, before any transform.
+      const arm = provider === "anthropic" && pc.terse ? terseArm(parsed, pc.terse_holdout) : undefined;
       const build = (force = 0, marks = true): { body: Json; stats?: Stats; failedOpen?: string } => {
         try {
-          const l = { ...lim, addCacheMarks: lim.addCacheMarks && marks };
+          const l = { ...lim, addCacheMarks: lim.addCacheMarks && marks, terse: arm === "terse" };
           const t =
             provider === "anthropic"
               ? transformAnthropic(parsed, l, archiver, { force })
@@ -467,7 +534,15 @@ export function startProxy(opts: ProxyOptions = {}): Proxy {
         return relay(
           provider,
           res,
-          { model, session, stats: attempt.stats, retried, failedOpen: attempt.failedOpen },
+          {
+            model,
+            session,
+            stats: attempt.stats,
+            retried,
+            failedOpen: attempt.failedOpen,
+            // A failed-open call sent the client's body: it is in neither arm.
+            ...(arm && !attempt.failedOpen ? { arm } : {}),
+          },
           record,
         );
       } catch (e) {
@@ -509,7 +584,7 @@ export function startProxy(opts: ProxyOptions = {}): Proxy {
 async function relay(
   provider: Provider,
   res: Response,
-  meta: { model?: string; session: string; stats?: Stats; retried?: string; failedOpen?: string } | undefined,
+  meta: Omit<CallRecord, "provider" | "status" | "usage"> | undefined,
   record: Recorder,
 ): Promise<Response> {
   const headers = new Headers(res.headers);
@@ -527,6 +602,7 @@ async function relay(
       stats: meta.stats,
       retried: meta.retried,
       failedOpen: meta.failedOpen,
+      ...(meta.arm ? { arm: meta.arm } : {}),
     });
   const none: Usage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
   const type = res.headers.get("content-type") ?? "";

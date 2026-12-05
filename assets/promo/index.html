@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sieve promo</title>
+<style>
+  @font-face { font-family: "InterV"; src: url("Inter-Variable.ttf") format("truetype"); font-weight: 100 900; }
+  @font-face { font-family: "JBM"; src: url("JetBrainsMono-Regular.ttf") format("truetype"); font-weight: 400; }
+  @font-face { font-family: "JBM"; src: url("JetBrainsMono-Medium.ttf") format("truetype"); font-weight: 500; }
+  :root {
+    --paper: #F3EFE8; --ink: #161412; --ink-dim: #6B645B;
+    --stage: #0F0E0D; --panel: #181614; --panel-2: #1E1B18; --rule: #2C2824;
+    --text: #E9E4DC; --hi: #F6F1E8; --mid: #A8A092; --dim: #948B7F; --faint: #5E574F;
+    --accent: #E8561F;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--paper); }
+  body { font-family: "InterV", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+  .layer { position: absolute; inset: 0; }
+  .abs { position: absolute; }
+  .mono { font-family: "JBM", monospace; }
+  .line-mask { overflow: hidden; padding: 0.06em 0 0.16em; }
+  .ch { display: inline-block; white-space: pre; will-change: transform; }
+  .word { display: inline-block; white-space: nowrap; }
+  .win { position: absolute; background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; overflow: hidden; }
+  .bar { height: 46px; border-bottom: 1px solid var(--rule); display: flex; align-items: center; padding: 0 18px; gap: 8px; color: var(--dim); font-size: 18px; position: relative; font-variation-settings: "wght" 460; }
+  .bar i { width: 12px; height: 12px; border-radius: 50%; background: #34302B; display: block; }
+  .bar span { position: absolute; left: 0; right: 0; text-align: center; }
+  .body { position: absolute; left: 0; right: 0; top: 46px; bottom: 0; overflow: hidden; }
+  .tline { position: absolute; left: 40px; white-space: pre; font-size: 26px; line-height: 42px; color: var(--mid); }
+  .tline.hi { color: var(--hi); }
+  .cursor { display: inline-block; width: 13px; height: 28px; background: var(--hi); vertical-align: -5px; margin-left: 2px; }
+  .acc { color: var(--accent); }
+  .cap-aux { font-size: 36px; color: var(--dim); }
+  .num { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div id="root" class="layer"></div>
+<script src="timeline.js"></script>
+<script>
+const W = 1920, H = 1080;
+const { S, cap, term, replay, ide, reach, at } = TL;
+
+// ---------- math ----------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const lerp = (a, b, x) => a + (b - a) * x;
+const outExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+const outCubic = (x) => 1 - Math.pow(1 - x, 3);
+const outQuint = (x) => 1 - Math.pow(1 - x, 5);
+const inCubic = (x) => x * x * x;
+const inOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const inOutQuart = (x) => (x < 0.5 ? 8 * x ** 4 : 1 - Math.pow(-2 * x + 2, 4) / 2);
+const outBack = (x, s = 1.5) => 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2);
+const spring = (x) => (x >= 1 ? 1 : 1 - Math.exp(-6.5 * x) * Math.cos(9 * x));
+function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+const fvs = (w, o = 32) => `"wght" ${w.toFixed(1)}, "opsz" ${o}`;
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// ---------- dom ----------
+const root = document.getElementById("root");
+function el(tag, cls, parent, style) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (style) Object.assign(e.style, style);
+  (parent || root).appendChild(e);
+  return e;
+}
+
+// Kinetic text. Entrance: 0.45 s per character, 0.01 s stagger (the formula check_holds.js lints).
+// Each character rises out of a mask while the variable weight sweeps from thin to its target.
+function kinetic(parent, lines, o) {
+  const box = el("div", "abs", parent, { left: (o.x ?? 0) + "px", top: o.y + "px", fontSize: o.size + "px", lineHeight: o.lh || 1.05, letterSpacing: (o.track ?? -0.025) + "em", color: o.color || "inherit", textAlign: o.align || "left", fontFamily: o.mono ? '"JBM", monospace' : "" });
+  if (o.align === "center") { box.style.left = "0px"; box.style.width = W + "px"; }
+  const chars = [];
+  let idx = 0;
+  lines.forEach((ln) => {
+    const m = el("div", "line-mask", box);
+    const parts = typeof ln === "string" ? [{ text: ln }] : ln;
+    parts.forEach((part) => {
+      part.text.split(/(\s+)/).forEach((tok) => {
+        if (!tok) return;
+        if (/^\s+$/.test(tok)) { el("span", "ch", m).textContent = tok; return; }
+        const wd = el("span", "word", m);
+        for (const c of tok) {
+          const s = el("span", "ch", wd);
+          s.textContent = c;
+          if (part.color) s.style.color = part.color;
+          chars.push({ s, i: idx++, w1: part.w ?? o.w1 });
+        }
+      });
+    });
+  });
+  const stagger = o.stagger ?? 0.01, dur = o.dur ?? 0.45;
+  function update(t) {
+    const ex = o.t1 != null ? prog(t, o.t1, o.t1 + 0.22) : 0;
+    box.style.opacity = t < o.t0 ? 0 : (1 - ex).toFixed(3);
+    box.style.transform = `translateY(${(-ex * 14).toFixed(1)}px)`;
+    if (t < o.t0 - 0.05 || ex >= 1) return;
+    for (const c of chars) {
+      const t0 = o.t0 + c.i * stagger;
+      const x = prog(t, t0, t0 + dur);
+      c.s.style.transform = `translateY(${((1 - outExpo(x)) * 108).toFixed(2)}%)`;
+      if (!o.mono) c.s.style.fontVariationSettings = fvs(lerp(o.w0 ?? 120, c.w1, outCubic(prog(t, t0, t0 + dur * 1.25))), o.opsz ?? 32);
+    }
+  }
+  return { box, update, chars };
+}
+const K = (parent, id, lines, o) => kinetic(parent, lines, { t0: cap[id].t0, t1: cap[id].t1, ...o });
+
+function windowFrame(parent, x, y, w, h, title) {
+  const win = el("div", "win", parent, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+  const bar = el("div", "bar", win);
+  el("i", "", bar); el("i", "", bar); el("i", "", bar);
+  el("span", "", bar).textContent = title;
+  const body = el("div", "body", win);
+  return { win, body };
+}
+
+// ---------- logo (unaltered geometry from assets/logo/concept-hex/sieve-hex.svg) ----------
+const LOGO_D = "M195.4 96.3L148.0 123.7L117.6 112.6L133.4 85.7L169.8 64.6L201.0 64.5ZM303.3 94.8L256.0 115.3L208.7 94.8L214.3 63.0L256.0 51.2L297.7 63.0ZM394.4 112.6L364.0 123.7L316.6 96.3L311.0 64.5L342.2 64.6L378.6 85.7ZM134.1 185.6L92.7 216.4L68.0 195.6L78.7 153.6L109.7 123.4L140.1 134.4ZM248.0 180.5L194.6 211.3L147.4 184.0L153.3 132.8L200.7 105.5L248.0 125.9ZM364.6 184.0L317.4 211.3L264.0 180.5L264.0 125.9L311.3 105.5L358.7 132.8ZM444.0 195.6L419.3 216.4L377.9 185.6L371.9 134.4L402.3 123.4L433.3 153.6ZM87.4 283.3L62.6 304.1L47.2 277.0L47.2 235.0L62.6 207.9L87.4 228.7ZM186.6 286.8L139.4 314.1L98.0 283.3L98.0 228.7L139.4 197.9L186.6 225.2ZM414.0 283.3L372.6 314.1L325.4 286.8L325.4 225.2L372.6 197.9L414.0 228.7ZM464.8 277.0L449.4 304.1L424.6 283.3L424.6 228.7L449.4 207.9L464.8 235.0ZM140.1 377.6L109.7 388.6L78.7 358.4L68.0 316.4L92.7 295.6L134.1 326.4ZM248.0 386.1L200.7 406.5L153.3 379.2L147.4 328.0L194.6 300.7L248.0 331.5ZM358.7 379.2L311.3 406.5L264.0 386.1L264.0 331.5L317.4 300.7L364.6 328.0ZM433.3 358.4L402.3 388.6L371.9 377.6L377.9 326.4L419.3 295.6L444.0 316.4ZM201.0 447.5L169.8 447.4L133.4 426.3L117.6 399.4L148.0 388.3L195.4 415.7ZM297.7 449.0L256.0 460.8L214.3 449.0L208.7 417.2L256.0 396.7L303.3 417.2ZM378.6 426.3L342.2 447.4L311.0 447.5L316.6 415.7L364.0 388.3L394.4 399.4Z";
+const SVGNS = "http://www.w3.org/2000/svg";
+function makeLogo(parent, seed) {
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("viewBox", "0 0 512 512");
+  Object.assign(svg.style, { position: "absolute", overflow: "visible" });
+  parent.appendChild(svg);
+  const r = rng(seed);
+  const cells = LOGO_D.split("Z").filter(Boolean).map((d) => {
+    const pts = d.replace("M", "").split("L").map((p) => p.trim().split(/\s+/).map(Number));
+    const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const g = document.createElementNS(SVGNS, "g");
+    const path = document.createElementNS(SVGNS, "path");
+    path.setAttribute("d", d + "Z");
+    path.setAttribute("fill", "#E8561F"); path.setAttribute("stroke", "#E8561F");
+    path.setAttribute("stroke-width", "5"); path.setAttribute("stroke-linejoin", "round");
+    g.appendChild(path); svg.appendChild(g);
+    const ang = Math.atan2(cy - 256, cx - 256) + (r() - 0.5) * 0.9;
+    return { g, cx, cy, dist: Math.hypot(cx - 256, cy - 256), ang, far: 260 + r() * 340, rot: (r() - 0.5) * 220 };
+  });
+  cells.sort((a, b) => a.dist - b.dist || a.ang - b.ang);
+  cells.forEach((c, i) => (c.order = i));
+  return {
+    place(x, y, size) { Object.assign(svg.style, { left: x - size / 2 + "px", top: y - size / 2 + "px", width: size + "px", height: size + "px" }); },
+    update(t, t0, span = 0.8, each = 0.04) {
+      for (const c of cells) {
+        const s0 = t0 + c.order * each * 0.7;
+        const x = prog(t, s0, s0 + span * 0.62);
+        const e = spring(x), o = outCubic(prog(t, s0, s0 + 0.18));
+        const d = (1 - e) * c.far;
+        const sc = lerp(0.25, 1, outBack(clamp(x * 1.2), 1.2));
+        c.g.setAttribute("transform", `translate(${(Math.cos(c.ang) * d).toFixed(2)} ${(Math.sin(c.ang) * d).toFixed(2)}) translate(${c.cx} ${c.cy}) rotate(${((1 - e) * c.rot).toFixed(2)}) scale(${sc.toFixed(4)}) translate(${-c.cx} ${-c.cy})`);
+        c.g.style.opacity = o.toFixed(3);
+      }
+    },
+  };
+}
+
+// ---------- terminal window driven by timeline data ----------
+// placeholders keep secret-shaped literals out of this file; they are joined here at run time
+const FAKE = { "«key»": "AK" + "IA" + "IOSFODNN7" + "EXAMPLE", "«password»": "hunter2" + "hunter2" };
+function fmt(text) {
+  let s = text;
+  for (const k in FAKE) s = s.replace(k, FAKE[k]);
+  s = esc(s);
+  s = s.replace(/(&lt;secret:[^&]*&gt;)/g, '<span class="acc">$1</span>');
+  s = s.replace(/^(decision: )(deny)/, '$1<span class="acc">$2</span>');
+  return s;
+}
+function Term(parent, key, y, rows) {
+  const cfg = term[key];
+  const h = 46 + 22 + rows * 42 + 24;
+  const f = windowFrame(parent, 100, y, 1720, h, cfg.title);
+  const items = cfg.lines.map((l) => ({ l, e: el("div", "tline mono" + (l.cls ? " " + l.cls : ""), f.body, { top: 22 + l.row * 42 + "px" }) }));
+  return {
+    win: f.win,
+    update(t) {
+      for (const { l, e } of items) {
+        if (l.type) {
+          const n = clamp(Math.floor((t - l.t) / 0.016) + 1, 0, l.text.length);
+          const active = t >= l.t && t < l.t + l.text.length * 0.016 + 0.35;
+          e.innerHTML = esc(l.text.slice(0, n)) + (active ? '<span class="cursor"></span>' : "");
+          e.style.opacity = t >= l.t ? 1 : 0;
+        } else {
+          const p = outCubic(prog(t, l.t, l.t + 0.2));
+          e.innerHTML = fmt(l.text);
+          e.style.opacity = p.toFixed(3);
+          e.style.transform = `translateX(${((1 - p) * -12).toFixed(1)}px)`;
+        }
+      }
+    },
+  };
+}
+
+// ---------- scene shells ----------
+const sceneA = el("div", "layer", root);
+const stage = el("div", "layer", root, { background: "var(--stage)" });
+const sc = {};
+"BCDEFGHIJ".split("").forEach((k) => (sc[k] = el("div", "layer", stage)));
+const paperK = el("div", "layer", root, { background: "var(--paper)" });
+const sceneK = el("div", "layer", paperK);
+const updaters = { A: [], B: [], C: [], D: [], E: [], F: [], G: [], H: [], I: [], J: [], K: [] };
+const add = (k, u) => { const fn = typeof u === "function" ? u : u.update; updaters[k].push(fn); return u; };
+const CAPSZ = { size: 72, w0: 120, w1: 440, opsz: 28, track: -0.02, align: "center", color: "var(--text)" };
+const AUX = { size: 36, w0: 160, w1: 430, opsz: 24, track: -0.01, align: "center", color: "var(--dim)" };
+
+// ---- A: hook (paper)
+add("A", kinetic(sceneA, [[{ text: "Every turn re-reads", w: 320 }], [{ text: "every output.", w: 780 }]], { x: 180, y: 330, size: 150, t0: cap.A.t0, t1: cap.A.t1, w0: 100, w1: 320, track: -0.035, lh: 1.04 })).update;
+
+// ---- B: receipt
+{
+  const tm = add("B", Term(sc.B, "B", 50, 11)).update;
+  const n1 = el("div", "abs num", sc.B, { left: "360px", top: "655px", width: "460px", textAlign: "right", fontSize: "150px", letterSpacing: "-0.04em", color: "var(--mid)", fontVariationSettings: fvs(320, 32), lineHeight: 1.1 });
+  n1.textContent = "7,370";
+  const arrow = el("div", "abs", sc.B, { left: "860px", top: "680px", width: "200px", textAlign: "center", fontSize: "110px", color: "var(--faint)", fontVariationSettings: fvs(300, 32), lineHeight: 1.1 });
+  arrow.textContent = "→";
+  const n2 = el("div", "abs num", sc.B, { left: "1100px", top: "655px", width: "500px", fontSize: "150px", letterSpacing: "-0.04em", color: "var(--text)", fontVariationSettings: fvs(600, 32), lineHeight: 1.1 });
+  const l1 = el("div", "abs", sc.B, { left: "360px", top: "820px", width: "460px", textAlign: "right", fontSize: "30px", color: "var(--dim)", fontVariationSettings: fvs(430, 24) });
+  l1.textContent = "tokens, raw output";
+  const l2 = el("div", "abs", sc.B, { left: "1100px", top: "820px", width: "500px", fontSize: "30px", color: "var(--dim)", fontVariationSettings: fvs(430, 24) });
+  l2.textContent = "tokens, receipt";
+  add("B", (t) => {
+    const a = outCubic(prog(t, 3.5, 3.8));
+    n1.style.opacity = a; l1.style.opacity = a;
+    arrow.style.opacity = outCubic(prog(t, 4.45, 4.7));
+    const cx = inOutCubic(prog(t, 4.55, 4.95));
+    n2.textContent = Math.round(Math.exp(lerp(Math.log(7370), Math.log(1915), cx))).toLocaleString("en-US");
+    const o2 = outCubic(prog(t, 4.5, 4.65));
+    n2.style.opacity = o2; l2.style.opacity = o2;
+    n2.style.color = cx >= 1 ? "var(--accent)" : "var(--text)";
+  });
+  add("B", K(sc.B, "B", ["Archive first. Receipt back."], { ...CAPSZ, y: 930 }).update);
+}
+
+// ---- C: replay
+{
+  const f = windowFrame(sc.C, 100, 130, 1720, 46 + 22 + 11 * 42 + 24, "~/app · zsh");
+  const cmd = el("div", "tline mono hi", f.body, { top: "22px" });
+  const rows = replay.rows.map((r, i) => {
+    const top = 22 + (i + 2) * 42;
+    const name = el("div", "tline mono", f.body, { top: top + "px" }); name.textContent = r.name;
+    const nums = el("div", "tline mono", f.body, { top: top + "px", left: "530px", width: "280px", textAlign: "right", color: "var(--mid)" }); nums.textContent = `${r.from} → ${r.to}`;
+    const bar = el("div", "abs", f.body, { left: "850px", top: top + 12 + "px", height: "18px", background: "#8F877A", borderRadius: "2px", width: "0px" });
+    const pct = el("div", "tline mono hi", f.body, { top: top + "px", left: "1275px", width: "110px", textAlign: "right" }); pct.textContent = r.pct + "%";
+    const note = el("div", "tline mono", f.body, { top: top + "px", left: "1420px", fontSize: "24px", color: "var(--dim)" }); note.textContent = r.note || "";
+    return { r, name, nums, bar, pct, note };
+  });
+  const total = el("div", "tline mono hi", f.body, { top: 22 + 10 * 42 + "px" });
+  total.innerHTML = '35 real outputs · 49,865 → 23,366 tokens · <span class="acc">53% fewer</span>';
+  add("C", (t) => {
+    const txt = replay.cmd.text;
+    const n = clamp(Math.floor((t - replay.cmd.t) / 0.016) + 1, 0, txt.length);
+    cmd.innerHTML = esc(txt.slice(0, n)) + (t >= replay.cmd.t && t < replay.cmd.t + txt.length * 0.016 + 0.3 ? '<span class="cursor"></span>' : "");
+    for (const { r, name, nums, bar, pct, note } of rows) {
+      const p = outCubic(prog(t, r.t, r.t + 0.22));
+      for (const e of [name, nums, pct, note]) { e.style.opacity = p.toFixed(3); }
+      bar.style.width = (r.pct * 3.9 * outExpo(prog(t, r.t, r.t + 0.5))).toFixed(1) + "px";
+      bar.style.opacity = p.toFixed(3);
+    }
+    const tp = outCubic(prog(t, replay.total.t, replay.total.t + 0.25));
+    total.style.opacity = tp.toFixed(3);
+  });
+  add("C", K(sc.C, "C", [[{ text: "53%", color: "var(--accent)" }, { text: " fewer tokens." }]], { ...CAPSZ, y: 790, size: 96 }).update);
+}
+
+// ---- D: live runs
+{
+  add("D", kinetic(sc.D, [[{ text: "−7%", color: "var(--accent)" }]], { x: 180, y: 130, size: 330, t0: cap.D1.t0 - 0.05, t1: cap.D1.t1, w0: 140, w1: 700, track: -0.05, lh: 1 }).update);
+  add("D", K(sc.D, "D1", ["cost on held-out tasks"], { x: 1000, y: 250, size: 72, w0: 140, w1: 520, opsz: 28, track: -0.02, color: "var(--text)" }).update);
+  add("D", kinetic(sc.D, [[{ text: "−33%", color: "var(--mid)" }]], { x: 180, y: 520, size: 150, t0: cap.D2.t0 - 0.05, t1: cap.D2.t1, w0: 140, w1: 380, track: -0.04, lh: 1 }).update);
+  add("D", K(sc.D, "D2", ["on tasks it was tuned on"], { x: 760, y: 568, size: 56, w0: 140, w1: 420, opsz: 28, track: -0.02, color: "var(--mid)" }).update);
+  add("D", K(sc.D, "D3", ["50 of 50 answers correct"], { x: 180, y: 770, size: 72, w0: 140, w1: 520, opsz: 28, track: -0.02, color: "var(--text)" }).update);
+  add("D", K(sc.D, "D4", ["Haiku, small runs"], { x: 184, y: 880, size: 32, mono: true, color: "var(--dim)", track: 0 }).update);
+}
+
+// ---- E: guard
+{
+  add("E", Term(sc.E, "E", 170, 9)).update;
+  add("E", K(sc.E, "E", [[{ text: "Blocked", color: "var(--text)" }, { text: " before it runs." }]], { ...CAPSZ, y: 700 }).update);
+  add("E", K(sc.E, "Eaux", ["28 rules · 115 tests pass"], { x: 0, y: 830, size: 30, mono: true, align: "center", color: "var(--dim)", track: 0 }).update);
+}
+
+// ---- F: IDE
+{
+  const f = windowFrame(sc.F, 100, 110, 1720, 650, "app · legacy1.py");
+  const tree = el("div", "abs", f.body, { left: 0, top: 0, bottom: 0, width: "220px", borderRight: "1px solid var(--rule)", paddingTop: "18px" });
+  [["app", 0, 0], ["legacy1.py", 1, 1], ["legacy2.py", 1, 0], ["legacy3.py", 1, 0], ["…", 1, 0]].forEach(([n, d, sel]) => {
+    const r = el("div", "mono", tree, { fontSize: "24px", lineHeight: "40px", paddingLeft: 18 + d * 20 + "px", color: sel ? "var(--hi)" : "var(--dim)", background: sel ? "#24201C" : "transparent", whiteSpace: "pre" });
+    r.textContent = n;
+  });
+  const code = el("div", "abs mono", f.body, { left: "220px", top: 0, bottom: 0, width: "700px", paddingTop: "22px" });
+  const CODE = ["import os, sys", "from typing import *", "def f1(x):", "    l = [1,2,3]", "    if x == None: return l", '    except_value = eval("x")', "    return except_value"];
+  const mark = el("div", "abs", code, { left: 0, right: 0, top: "22px", height: "42px", background: "rgba(232,86,31,0.11)", opacity: 0 });
+  const bar = el("div", "abs", code, { left: 0, width: "4px", top: "22px", height: "42px", background: "var(--accent)", opacity: 0 });
+  CODE.forEach((c, i) => {
+    const r = el("div", "", code, { fontSize: "26px", lineHeight: "42px", whiteSpace: "pre", color: "#C9C2B7", position: "relative" });
+    r.innerHTML = `<span style="display:inline-block;width:58px;text-align:right;color:var(--faint);margin-right:26px">${i + 1}</span>${esc(c)}`;
+  });
+  const agent = el("div", "abs", f.body, { left: "920px", right: 0, top: 0, bottom: 0, borderLeft: "1px solid var(--rule)", padding: "22px 24px" });
+  const ah = el("div", "", agent, { fontSize: "22px", color: "var(--dim)", marginBottom: "16px", fontVariationSettings: fvs(460, 20) }); ah.textContent = "Agent";
+  const ask = el("div", "", agent, { fontSize: "28px", color: "var(--hi)", background: "#24201C", borderRadius: "10px", padding: "14px 18px", fontVariationSettings: fvs(430, 24), marginBottom: "18px" });
+  ask.textContent = ide.prompt.text;
+  const c1 = el("div", "", agent, { border: "1px solid var(--rule)", borderRadius: "10px", background: "var(--panel-2)", overflow: "hidden", marginBottom: "16px" });
+  const c1h = el("div", "mono", c1, { fontSize: "24px", padding: "12px 16px", color: "var(--hi)", whiteSpace: "pre", borderBottom: "1px solid var(--rule)", height: "52px" });
+  const c1b = el("div", "mono", c1, { fontSize: "24px", lineHeight: "36px", padding: "10px 16px", color: "var(--mid)", whiteSpace: "pre", height: "206px" });
+  const resEls = ide.res.map((r) => { const d = el("div", "", c1b); d.textContent = r.text; return d; });
+  const c2 = el("div", "", agent, { border: "1px solid var(--rule)", borderRadius: "10px", background: "var(--panel-2)" });
+  const c2h = el("div", "mono", c2, { fontSize: "24px", padding: "12px 16px", color: "var(--hi)", whiteSpace: "pre", height: "52px" });
+  add("F", (t) => {
+    ask.style.opacity = outCubic(prog(t, ide.prompt.t, ide.prompt.t + 0.3)).toFixed(3);
+    c1.style.opacity = outCubic(prog(t, ide.get.t - 0.2, ide.get.t)).toFixed(3);
+    const n = clamp(Math.floor((t - ide.get.t) / ide.get.dt) + 1, 0, ide.get.text.length);
+    c1h.innerHTML = esc(ide.get.text.slice(0, n)) + (t >= ide.get.t && t < ide.res[0].t ? '<span class="cursor" style="height:24px;width:11px"></span>' : "");
+    ide.res.forEach((r, i) => { const p = outCubic(prog(t, r.t, r.t + 0.15)); resEls[i].style.opacity = p.toFixed(3); resEls[i].style.color = i === 3 ? "var(--hi)" : "var(--mid)"; });
+    c2.style.opacity = outCubic(prog(t, ide.search.t - 0.2, ide.search.t)).toFixed(3);
+    const m = clamp(Math.floor((t - ide.search.t) / ide.search.dt) + 1, 0, ide.search.text.length);
+    c2h.innerHTML = esc(ide.search.text.slice(0, m)) + (t >= ide.search.t && t < ide.search.t + 0.7 ? '<span class="cursor" style="height:24px;width:11px"></span>' : "");
+    const mp = outCubic(prog(t, ide.mark, ide.mark + 0.3));
+    mark.style.opacity = mp; bar.style.opacity = mp;
+  });
+  add("F", K(sc.F, "F", [[{ text: "Expand", color: "var(--text)" }, { text: " to the exact bytes." }]], { ...CAPSZ, y: 840 }).update);
+}
+
+// ---- G: reads
+{
+  add("G", Term(sc.G, "G", 150, 8)).update;
+  add("G", K(sc.G, "G", ["Unchanged? It says so."], { ...CAPSZ, y: 650 }).update);
+  add("G", K(sc.G, "Gaux", ["Reruns, staleness, recall."], { ...AUX, y: 780 }).update);
+}
+
+// ---- H: masking + sandbox
+{
+  add("H", Term(sc.H, "H", 200, 5)).update;
+  add("H", K(sc.H, "H", ["Secrets masked. Runs sandboxed."], { ...CAPSZ, y: 580 }).update);
+  add("H", K(sc.H, "H2", ["macOS Seatbelt, Linux bubblewrap"], { ...AUX, y: 720 }).update);
+  add("H", K(sc.H, "H3", ["Writes: project only. Network: off."], { ...AUX, y: 780, color: "var(--mid)" }).update);
+}
+
+// ---- I: memory + skills
+{
+  add("I", Term(sc.I, "I", 200, 5)).update;
+  add("I", K(sc.I, "I", ["Memory. Skills. You decide."], { ...CAPSZ, y: 580 }).update);
+  add("I", K(sc.I, "I2", ["Skills: added disabled, never executed."], { ...AUX, y: 720 }).update);
+  add("I", K(sc.I, "I3", ["Trust: asserted, observed, inferred."], { ...AUX, y: 780, color: "var(--mid)" }).update);
+}
+
+// ---- J: reach roll
+{
+  let y = 190;
+  reach.forEach((r) => {
+    const mono = r.cls === "mono";
+    const k = kinetic(sc.J, [r.text], { x: 180, y, size: r.size, t0: r.t, t1: null, mono, w0: 140, w1: r.cls === "hi" ? 470 : 400, opsz: 28, track: mono ? 0 : -0.02, color: r.cls === "hi" ? "var(--text)" : r.cls === "mono" ? "var(--hi)" : "var(--dim)", stagger: 0.006, dur: 0.4 });
+    add("J", k.update);
+    y += r.size * 1.3 + (r.cls === "hi" ? 40 : 26);
+  });
+}
+
+// ---- K: close (paper)
+let LK = null;
+const logoK = makeLogo(sceneK, 3);
+const wordK = kinetic(sceneK, ["Sieve"], { x: 0, y: 0, size: 150, t0: at.wordK, t1: null, w0: 100, w1: 660, stagger: 0.05, dur: 0.8, track: -0.045, color: "var(--ink)" });
+{
+  add("K", K(sceneK, "K", [[{ text: "Nothing leaves ", w: 330 }, { text: "your machine.", w: 760 }]], { size: 100, y: 440, w0: 100, w1: 330, opsz: 32, track: -0.035, align: "center", color: "var(--ink)" }).update);
+  add("K", K(sceneK, "Kaux", ["Network features are opt-in."], { ...AUX, y: 630, size: 40, color: "var(--ink-dim)" }).update);
+  add("K", K(sceneK, "Kurl", ["github.com/mithunreddyy/sieve"], { x: 0, y: 710, size: 30, mono: true, align: "center", color: "var(--ink)", track: 0 }).update);
+}
+
+// ================= seek =================
+const vis = (e, v) => { e.style.visibility = v ? "visible" : "hidden"; };
+window.seek = function (t) {
+  // wipes
+  vis(sceneA, t < 3.3);
+  updaters.A.forEach((u) => u(t));
+  const wp = inOutQuart(prog(t, at.wipeStage, at.wipeStage + 0.55));
+  stage.style.transform = `translateY(${((1 - wp) * H).toFixed(2)}px)`;
+  vis(stage, t >= at.wipeStage && t < at.wipePaper + 0.7);
+  // stage scenes
+  for (const k of "BCDEFGHIJ") {
+    const [s, e] = S[k];
+    const on = t >= s - 0.05 && t <= e + 0.05;
+    vis(sc[k], on);
+    if (!on) continue;
+    const i = outCubic(prog(t, s, s + 0.3));
+    const o = inOutCubic(prog(t, e - 0.25, e));
+    sc[k].style.opacity = (i * (1 - o)).toFixed(3);
+    sc[k].style.transform = `translateY(${((1 - i) * 26 - o * 18).toFixed(1)}px)`;
+    updaters[k].forEach((u) => u(t));
+  }
+  // paper close
+  const wp2 = inOutQuart(prog(t, at.wipePaper, at.wipePaper + 0.6));
+  paperK.style.transform = `translateY(${((1 - wp2) * H).toFixed(2)}px)`;
+  vis(paperK, t >= at.wipePaper);
+  if (t >= at.wipePaper) {
+    updaters.K.forEach((u) => u(t));
+    logoK.place(LK.logoX, 250, 150);
+    logoK.update(t, at.logoK, 0.8, 0.04);
+    wordK.box.style.left = LK.wordX + "px";
+    wordK.box.style.top = 250 - 150 * 0.62 + "px";
+    wordK.update(t);
+  }
+};
+
+window.ready = (async () => {
+  await document.fonts.load('400 20px "JBM"');
+  await document.fonts.load('500 20px "JBM"');
+  await document.fonts.load('400 40px "InterV"');
+  await document.fonts.ready;
+  wordK.update(99);
+  const ww = wordK.box.getBoundingClientRect().width;
+  const total = 150 + 40 + ww, left = (W - total) / 2;
+  LK = { logoX: left + 75, wordX: left + 190 };
+  seek(0);
+  return true;
+})();
+const q = new URLSearchParams(location.search);
+window.ready.then(() => {
+  if (q.has("t")) seek(parseFloat(q.get("t")));
+  else if (q.has("play")) { const s0 = performance.now(); const tick = () => { seek(((performance.now() - s0) / 1000) % 30); requestAnimationFrame(tick); }; tick(); }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sieve promo 60 s</title>
+<style>
+  @font-face { font-family: "InterV"; src: url("../Inter-Variable.ttf") format("truetype"); font-weight: 100 900; }
+  @font-face { font-family: "JBM"; src: url("../JetBrainsMono-Regular.ttf") format("truetype"); font-weight: 400; }
+  @font-face { font-family: "JBM"; src: url("../JetBrainsMono-Medium.ttf") format("truetype"); font-weight: 500; }
+  :root {
+    --paper: #F3EFE8; --ink: #161412; --ink-dim: #6B645B;
+    --stage: #0F0E0D; --panel: #181614; --panel-2: #1E1B18; --rule: #2C2824;
+    --text: #E9E4DC; --hi: #F6F1E8; --mid: #A8A092; --dim: #948B7F; --faint: #5E574F;
+    --accent: #E8561F;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--paper); }
+  body { font-family: "InterV", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+  .layer { position: absolute; inset: 0; }
+  .abs { position: absolute; }
+  .mono { font-family: "JBM", monospace; }
+  .line-mask { overflow: hidden; padding: 0.06em 0 0.16em; }
+  .ch { display: inline-block; white-space: pre; will-change: transform; }
+  .word { display: inline-block; white-space: nowrap; }
+  .win { position: absolute; background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; overflow: hidden; }
+  .bar { height: 46px; border-bottom: 1px solid var(--rule); display: flex; align-items: center; padding: 0 18px; gap: 8px; color: var(--dim); font-size: 18px; position: relative; font-variation-settings: "wght" 460; }
+  .bar i { width: 12px; height: 12px; border-radius: 50%; background: #34302B; display: block; }
+  .bar span { position: absolute; left: 0; right: 0; text-align: center; }
+  .body { position: absolute; left: 0; right: 0; top: 46px; bottom: 0; overflow: hidden; }
+  .tline { position: absolute; left: 40px; white-space: pre; font-size: 26px; line-height: 42px; color: var(--mid); }
+  .tline.hi { color: var(--hi); }
+  .cursor { display: inline-block; width: 13px; height: 28px; background: var(--hi); vertical-align: -5px; margin-left: 2px; }
+  .acc { color: var(--accent); }
+  .num { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div id="root" class="layer"></div>
+<script src="timeline.js"></script>
+<script>
+const W = 1920, H = 1080;
+const { S, cap, term, replay, ide, notes, pipe, memory, skills, tools, at } = TL;
+
+// ---------- math ----------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const lerp = (a, b, x) => a + (b - a) * x;
+const outExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+const outCubic = (x) => 1 - Math.pow(1 - x, 3);
+const outQuint = (x) => 1 - Math.pow(1 - x, 5);
+const inCubic = (x) => x * x * x;
+const inOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const inOutQuart = (x) => (x < 0.5 ? 8 * x ** 4 : 1 - Math.pow(-2 * x + 2, 4) / 2);
+const outBack = (x, s = 1.5) => 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2);
+const spring = (x) => (x >= 1 ? 1 : 1 - Math.exp(-6.5 * x) * Math.cos(9 * x));
+function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+const fvs = (w, o = 32) => `"wght" ${w.toFixed(1)}, "opsz" ${o}`;
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// ---------- dom ----------
+const root = document.getElementById("root");
+function el(tag, cls, parent, style) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (style) Object.assign(e.style, style);
+  (parent || root).appendChild(e);
+  return e;
+}
+
+// Kinetic text: each character rises out of a mask while its variable weight sweeps from thin to target.
+// Entrance = 0.45 s + 0.01 s per character (the formula check_holds.js lints). Options: cx/bw centre the box on x=cx.
+function kinetic(parent, lines, o) {
+  const box = el("div", "abs", parent, { left: (o.x ?? 0) + "px", top: o.y + "px", fontSize: o.size + "px", lineHeight: o.lh || 1.05, letterSpacing: (o.track ?? -0.025) + "em", color: o.color || "inherit", textAlign: o.align || "left", fontFamily: o.mono ? '"JBM", monospace' : "" });
+  if (o.align === "center" && o.cx != null) { box.style.left = o.cx - o.bw / 2 + "px"; box.style.width = o.bw + "px"; }
+  else if (o.align === "center") { box.style.left = "0px"; box.style.width = W + "px"; }
+  const chars = [];
+  let idx = 0;
+  lines.forEach((ln) => {
+    const m = el("div", "line-mask", box);
+    const parts = typeof ln === "string" ? [{ text: ln }] : ln;
+    parts.forEach((part) => {
+      part.text.split(/(\s+)/).forEach((tok) => {
+        if (!tok) return;
+        if (/^\s+$/.test(tok)) { el("span", "ch", m).textContent = tok; return; }
+        const wd = el("span", "word", m);
+        for (const c of tok) {
+          const s = el("span", "ch", wd);
+          s.textContent = c;
+          if (part.color) s.style.color = part.color;
+          chars.push({ s, i: idx++, w1: part.w ?? o.w1 });
+        }
+      });
+    });
+  });
+  const stagger = o.stagger ?? 0.01, dur = o.dur ?? 0.45;
+  const style = o.style || "rise"; // rise | drop | wave
+  function update(t) {
+    const ex = o.t1 != null ? prog(t, o.t1, o.t1 + 0.22) : 0;
+    box.style.opacity = t < o.t0 ? 0 : (1 - ex).toFixed(3);
+    box.style.transform = `translateY(${(-ex * 14).toFixed(1)}px)`;
+    if (t < o.t0 - 0.05 || ex >= 1) return;
+    for (const c of chars) {
+      const t0 = o.t0 + c.i * stagger;
+      const x = prog(t, t0, t0 + dur);
+      const dir = style === "drop" ? -108 : 108;
+      c.s.style.transform = `translateY(${((1 - outExpo(x)) * dir).toFixed(2)}%)`;
+      if (!o.mono) {
+        let w = lerp(o.w0 ?? 120, c.w1, outCubic(prog(t, t0, t0 + dur * 1.25)));
+        if (style === "wave") w += 160 * Math.sin(Math.PI * clamp((t - t0) / 0.7)) * (x > 0 ? 1 : 0); // weight pulse travelling along the line
+        c.s.style.fontVariationSettings = fvs(clamp(w, 100, 900), o.opsz ?? 32);
+      }
+    }
+  }
+  return { box, update, chars };
+}
+const K = (parent, id, lines, o) => kinetic(parent, lines, { t0: cap[id].t0, t1: cap[id].t1, ...o });
+
+function windowFrame(parent, x, y, w, h, title) {
+  const win = el("div", "win", parent, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+  const bar = el("div", "bar", win);
+  el("i", "", bar); el("i", "", bar); el("i", "", bar);
+  el("span", "", bar).textContent = title;
+  const body = el("div", "body", win);
+  return { win, body };
+}
+
+// ---------- logo (geometry unaltered from assets/logo/concept-hex/sieve-hex.svg) ----------
+const LOGO_D = "M195.4 96.3L148.0 123.7L117.6 112.6L133.4 85.7L169.8 64.6L201.0 64.5ZM303.3 94.8L256.0 115.3L208.7 94.8L214.3 63.0L256.0 51.2L297.7 63.0ZM394.4 112.6L364.0 123.7L316.6 96.3L311.0 64.5L342.2 64.6L378.6 85.7ZM134.1 185.6L92.7 216.4L68.0 195.6L78.7 153.6L109.7 123.4L140.1 134.4ZM248.0 180.5L194.6 211.3L147.4 184.0L153.3 132.8L200.7 105.5L248.0 125.9ZM364.6 184.0L317.4 211.3L264.0 180.5L264.0 125.9L311.3 105.5L358.7 132.8ZM444.0 195.6L419.3 216.4L377.9 185.6L371.9 134.4L402.3 123.4L433.3 153.6ZM87.4 283.3L62.6 304.1L47.2 277.0L47.2 235.0L62.6 207.9L87.4 228.7ZM186.6 286.8L139.4 314.1L98.0 283.3L98.0 228.7L139.4 197.9L186.6 225.2ZM414.0 283.3L372.6 314.1L325.4 286.8L325.4 225.2L372.6 197.9L414.0 228.7ZM464.8 277.0L449.4 304.1L424.6 283.3L424.6 228.7L449.4 207.9L464.8 235.0ZM140.1 377.6L109.7 388.6L78.7 358.4L68.0 316.4L92.7 295.6L134.1 326.4ZM248.0 386.1L200.7 406.5L153.3 379.2L147.4 328.0L194.6 300.7L248.0 331.5ZM358.7 379.2L311.3 406.5L264.0 386.1L264.0 331.5L317.4 300.7L364.6 328.0ZM433.3 358.4L402.3 388.6L371.9 377.6L377.9 326.4L419.3 295.6L444.0 316.4ZM201.0 447.5L169.8 447.4L133.4 426.3L117.6 399.4L148.0 388.3L195.4 415.7ZM297.7 449.0L256.0 460.8L214.3 449.0L208.7 417.2L256.0 396.7L303.3 417.2ZM378.6 426.3L342.2 447.4L311.0 447.5L316.6 415.7L364.0 388.3L394.4 399.4Z";
+const SVGNS = "http://www.w3.org/2000/svg";
+function makeLogo(parent, seed) {
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("viewBox", "0 0 512 512");
+  Object.assign(svg.style, { position: "absolute", overflow: "visible" });
+  parent.appendChild(svg);
+  const r = rng(seed);
+  const cells = LOGO_D.split("Z").filter(Boolean).map((d) => {
+    const pts = d.replace("M", "").split("L").map((p) => p.trim().split(/\s+/).map(Number));
+    const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const g = document.createElementNS(SVGNS, "g");
+    const path = document.createElementNS(SVGNS, "path");
+    path.setAttribute("d", d + "Z");
+    path.setAttribute("fill", "#E8561F"); path.setAttribute("stroke", "#E8561F");
+    path.setAttribute("stroke-width", "5"); path.setAttribute("stroke-linejoin", "round");
+    g.appendChild(path); svg.appendChild(g);
+    const ang = Math.atan2(cy - 256, cx - 256) + (r() - 0.5) * 0.9;
+    return { g, cx, cy, dist: Math.hypot(cx - 256, cy - 256), ang, far: 260 + r() * 340, rot: (r() - 0.5) * 220 };
+  });
+  cells.sort((a, b) => a.dist - b.dist || a.ang - b.ang);
+  cells.forEach((c, i) => (c.order = i));
+  return {
+    place(x, y, size) { Object.assign(svg.style, { left: x - size / 2 + "px", top: y - size / 2 + "px", width: size + "px", height: size + "px" }); },
+    update(t, t0, span = 0.8, each = 0.04) {
+      for (const c of cells) {
+        const s0 = t0 + c.order * each * 0.7;
+        const x = prog(t, s0, s0 + span * 0.62);
+        const e = spring(x), o = outCubic(prog(t, s0, s0 + 0.18));
+        const d = (1 - e) * c.far;
+        const sc = lerp(0.25, 1, outBack(clamp(x * 1.2), 1.2));
+        c.g.setAttribute("transform", `translate(${(Math.cos(c.ang) * d).toFixed(2)} ${(Math.sin(c.ang) * d).toFixed(2)}) translate(${c.cx} ${c.cy}) rotate(${((1 - e) * c.rot).toFixed(2)}) scale(${sc.toFixed(4)}) translate(${-c.cx} ${-c.cy})`);
+        c.g.style.opacity = o.toFixed(3);
+      }
+    },
+  };
+}
+
+// ---------- terminal window driven by timeline data ----------
+const FAKE = { "«key»": "AK" + "IA" + "IOSFODNN7" + "EXAMPLE", "«password»": "hunter2" + "hunter2" };
+function fmt(text) {
+  let s = text;
+  for (const k in FAKE) s = s.replace(k, FAKE[k]);
+  s = esc(s);
+  s = s.replace(/(&lt;secret:[^&]*&gt;)/g, '<span class="acc">$1</span>');
+  s = s.replace(/^(decision: )(deny)/, '$1<span class="acc">$2</span>');
+  return s;
+}
+function Term(parent, key, y, rows) {
+  const cfg = term[key];
+  const h = 46 + 22 + rows * 42 + 24;
+  const f = windowFrame(parent, 100, y, 1720, h, cfg.title);
+  const items = cfg.lines.map((l) => ({ l, e: el("div", "tline mono" + (l.cls ? " " + l.cls : ""), f.body, { top: 22 + l.row * 42 + "px" }) }));
+  return {
+    win: f.win,
+    update(t) {
+      for (const { l, e } of items) {
+        if (l.type) {
+          const n = clamp(Math.floor((t - l.t) / l.dt) + 1, 0, l.text.length);
+          const active = t >= l.t && t < l.t + l.text.length * l.dt + 0.35;
+          e.innerHTML = esc(l.text.slice(0, n)) + (active ? '<span class="cursor"></span>' : "");
+          e.style.opacity = t >= l.t ? 1 : 0;
+        } else {
+          const p = outCubic(prog(t, l.t, l.t + 0.2));
+          e.innerHTML = fmt(l.text);
+          e.style.opacity = p.toFixed(3);
+          e.style.transform = `translateX(${((1 - p) * -12).toFixed(1)}px)`;
+        }
+      }
+    },
+  };
+}
+
+// ---------- scene shells ----------
+const sceneA = el("div", "layer", root);
+const stage = el("div", "layer", root, { background: "var(--stage)" });
+const sc = {};
+for (let i = 2; i <= 14; i++) sc["S" + i] = el("div", "layer", stage);
+const paperK = el("div", "layer", root, { background: "var(--paper)" });
+const sceneK = el("div", "layer", paperK);
+const updaters = {};
+Object.keys(S).forEach((k) => (updaters[k] = []));
+const add = (k, u) => { const fn = typeof u === "function" ? u : u.update; updaters[k].push(fn); return u; };
+const CAPSZ = { size: 72, w0: 120, w1: 440, opsz: 28, track: -0.02, align: "center", color: "var(--text)" };
+const AUX = { size: 36, w0: 160, w1: 430, opsz: 24, track: -0.01, align: "center", color: "var(--dim)" };
+const T = (id, o) => cap[id].t0 + (o || 0);
+
+// ================= S1: the problem (paper) =================
+{
+  add("S1", kinetic(sceneA, [[{ text: "Every turn re-reads", w: 320 }], [{ text: "every output.", w: 780 }]], { x: 120, y: 340, size: 92, t0: cap.S1.t0, t1: cap.S1.t1, w0: 100, w1: 320, track: -0.035, lh: 1.04, style: "wave" }));
+  const rows = [];
+  for (let i = 0; i < 5; i++) {
+    const top = 250 + i * 86;
+    const lab = el("div", "abs mono", sceneA, { left: "1160px", top: top + 6 + "px", fontSize: "24px", color: "var(--ink-dim)" });
+    lab.textContent = "turn " + (i + 1);
+    const segs = [{ w: 150, c: "#CFC7BA" }, { w: 90, c: "#E8561F" }];
+    for (let k = 0; k < i; k++) segs.push({ w: 56, c: "#CFC7BA" });
+    let x = 1290;
+    const els = segs.map((s) => { const e = el("div", "abs", sceneA, { left: x + "px", top: top + "px", width: s.w + "px", height: "48px", background: s.c, borderRadius: "4px", transformOrigin: "left center" }); x += s.w + 6; return e; });
+    rows.push({ i, els, t0: 0.6 + i * 0.5 });
+  }
+  add("S1", (t) => {
+    for (const r of rows) r.els.forEach((e, k) => {
+      const p = prog(t, r.t0 + k * 0.07, r.t0 + k * 0.07 + 0.35);
+      e.style.transform = `scaleX(${outBack(p, 1.2).toFixed(3)})`;
+      e.style.opacity = p > 0 ? 1 : 0;
+    });
+  });
+}
+
+// ================= S2: where Sieve sits =================
+{
+  const NW = 360, GAP = 90, X0 = 105, NY = 360, NH = 150;
+  const nodeEls = pipe.nodes.map((n, i) => {
+    const x = X0 + i * (NW + GAP);
+    const box = el("div", "abs", sc.S2, { left: x + "px", top: NY + "px", width: NW + "px", height: NH + "px", border: "1px solid " + (i === 1 || i === 2 ? "#4A433C" : "var(--rule)"), borderRadius: "14px", background: "var(--panel)" });
+    const nm = el("div", "", box, { fontSize: "44px", color: "var(--hi)", textAlign: "center", marginTop: "34px", fontVariationSettings: fvs(560, 32), letterSpacing: "-0.02em" }); nm.textContent = n.name;
+    const sb = el("div", "mono", box, { fontSize: "24px", color: "var(--dim)", textAlign: "center", marginTop: "10px" }); sb.textContent = n.sub;
+    return { box, x, n };
+  });
+  const arrows = [0, 1, 2].map((i) => {
+    const x = X0 + i * (NW + GAP) + NW;
+    return el("div", "abs", sc.S2, { left: x + 8 + "px", top: NY + NH / 2 - 1 + "px", width: GAP - 16 + "px", height: "2px", background: "var(--faint)", transformOrigin: "left center" });
+  });
+  const sock = kinetic(sc.S2, ["unix socket"], { cx: X0 + 2 * (NW + GAP) - GAP / 2, bw: 300, align: "center", y: NY + NH + 24, size: 26, mono: true, t0: pipe.socket.t, t1: cap.S2.t1, color: "var(--dim)", track: 0 });
+  add("S2", sock);
+  const big = el("div", "abs", sc.S2, { width: "56px", height: "56px", background: "var(--accent)", borderRadius: "10px" });
+  const tiny = el("div", "abs", sc.S2, { width: "26px", height: "26px", background: "var(--hi)", borderRadius: "6px" });
+  const cxOf = (i) => X0 + i * (NW + GAP) + NW / 2;
+  add("S2", (t) => {
+    nodeEls.forEach(({ box, n }) => { const p = prog(t, n.t, n.t + 0.5); box.style.opacity = outCubic(prog(t, n.t, n.t + 0.2)).toFixed(3); box.style.transform = `translateY(${((1 - spring(p)) * 40).toFixed(1)}px)`; });
+    arrows.forEach((a, i) => { a.style.transform = `scaleX(${outCubic(prog(t, pipe.nodes[i + 1].t - 0.1, pipe.nodes[i + 1].t + 0.35)).toFixed(3)})`; });
+    // the big output travels tool -> hook -> daemon -> archive, then is swallowed
+    let tt = pipe.out.t0, pos = null;
+    const stops = [cxOf(0), cxOf(1), cxOf(2), cxOf(3)];
+    if (t >= tt) {
+      let x = stops[0], vis = 1, sc2 = 1;
+      for (let i = 0; i < 3; i++) {
+        const a = tt, b = tt + pipe.out.hops[i];
+        if (t >= a) { x = lerp(stops[i], stops[i + 1], inOutCubic(prog(t, a, b))); }
+        tt = b;
+      }
+      sc2 = 1 - outCubic(prog(t, tt, tt + 0.25));
+      vis = t < tt + 0.3 ? 1 : 0;
+      big.style.opacity = vis;
+      big.style.transform = `translate(${(x - 28).toFixed(1)}px, ${NY + NH / 2 - 28}px) scale(${sc2.toFixed(3)})`;
+    } else big.style.opacity = 0;
+    // the receipt returns along a path above the nodes
+    const bt = prog(t, pipe.back.t0, pipe.back.t0 + pipe.back.dur);
+    if (bt > 0 && bt < 1) {
+      const x2 = cxOf(2), x0 = cxOf(0), yTop = NY, yHi = NY - 90;
+      const L1 = Math.abs(yTop - yHi), L2 = Math.abs(x2 - x0), L3 = L1, Lt = L1 + L2 + L3;
+      const d = inOutCubic(bt) * Lt;
+      let x, y;
+      if (d < L1) { x = x2; y = yTop - d; }
+      else if (d < L1 + L2) { x = x2 - (d - L1); y = yHi; }
+      else { x = x0; y = yHi + (d - L1 - L2); }
+      tiny.style.opacity = 1;
+      tiny.style.transform = `translate(${(x - 13).toFixed(1)}px, ${(y - 13).toFixed(1)}px)`;
+    } else tiny.style.opacity = bt >= 1 ? Math.max(0, 1 - prog(t, pipe.back.t0 + pipe.back.dur, pipe.back.t0 + pipe.back.dur + 0.3)) : 0;
+  });
+  add("S2", K(sc.S2, "S2", ["Between tool and model."], { ...CAPSZ, y: 800, style: "wave" }));
+  add("S2", K(sc.S2, "S2a", ["about 2 ms"], { cx: cxOf(1), bw: 360, align: "center", y: 600, size: 36, w0: 160, w1: 430, opsz: 24, track: -0.01, color: "var(--mid)" }));
+  add("S2", K(sc.S2, "S2b", ["Daemon down? Passes through."], { cx: cxOf(1) + 60, bw: 700, align: "center", y: 660, size: 36, w0: 160, w1: 430, opsz: 24, track: -0.01, color: "var(--dim)" }));
+}
+
+// ================= S3: the receipt =================
+{
+  add("S3", Term(sc.S3, "S3", 50, 11));
+  const mk = (css) => el("div", "abs num", sc.S3, css);
+  const n1 = mk({ left: "360px", top: "655px", width: "460px", textAlign: "right", fontSize: "150px", letterSpacing: "-0.04em", color: "var(--mid)", fontVariationSettings: fvs(320, 32), lineHeight: 1.1 });
+  n1.textContent = "7,370";
+  const ar = mk({ left: "860px", top: "680px", width: "200px", textAlign: "center", fontSize: "110px", color: "var(--faint)", fontVariationSettings: fvs(300, 32), lineHeight: 1.1 }); ar.textContent = "→";
+  const n2 = mk({ left: "1100px", top: "655px", width: "500px", fontSize: "150px", letterSpacing: "-0.04em", color: "var(--text)", fontVariationSettings: fvs(600, 32), lineHeight: 1.1 });
+  const l1 = mk({ left: "360px", top: "820px", width: "460px", textAlign: "right", fontSize: "30px", color: "var(--dim)", fontVariationSettings: fvs(430, 24) }); l1.textContent = "tokens, raw output";
+  const l2 = mk({ left: "1100px", top: "820px", width: "500px", fontSize: "30px", color: "var(--dim)", fontVariationSettings: fvs(430, 24) }); l2.textContent = "tokens, receipt";
+  const a = S.S3[0];
+  add("S3", (t) => {
+    const p1 = outCubic(prog(t, a + 1.1, a + 1.4));
+    n1.style.opacity = p1; l1.style.opacity = p1;
+    ar.style.opacity = outCubic(prog(t, a + 2.35, a + 2.6));
+    const cx = inOutCubic(prog(t, a + 2.5, a + 2.95));
+    n2.textContent = Math.round(Math.exp(lerp(Math.log(7370), Math.log(1915), cx))).toLocaleString("en-US");
+    const o2 = outCubic(prog(t, a + 2.4, a + 2.55));
+    n2.style.opacity = o2; l2.style.opacity = o2;
+    n2.style.color = cx >= 1 ? "var(--accent)" : "var(--text)";
+  });
+  add("S3", K(sc.S3, "S3", ["Archive first. Receipt back."], { ...CAPSZ, y: 930 }));
+}
+
+// ================= S4: what it keeps =================
+{
+  add("S4", K(sc.S4, "S4a", ["Failures kept whole."], { x: 180, y: 300, size: 140, w0: 100, w1: 420, opsz: 32, track: -0.035, color: "var(--text)", style: "drop" }));
+  const k2 = K(sc.S4, "S4b", [[{ text: "Errors are ", w: 300 }, { text: "never cut.", w: 760, color: "var(--accent)" }]], { x: 180, y: 520, size: 140, w0: 100, w1: 300, opsz: 32, track: -0.035, color: "var(--text)", style: "wave" });
+  add("S4", k2);
+  const ul = el("div", "abs", sc.S4, { left: "184px", top: "700px", height: "6px", background: "var(--accent)", width: "0px", borderRadius: "3px" });
+  add("S4", (t) => { ul.style.width = (1010 * outExpo(prog(t, cap.S4b.t0 + 0.7, cap.S4b.t0 + 1.2))).toFixed(1) + "px"; ul.style.opacity = 1 - prog(t, cap.S4b.t1, cap.S4b.t1 + 0.2); });
+}
+
+// ================= S5: replay =================
+{
+  const f = windowFrame(sc.S5, 100, 130, 1720, 46 + 22 + 11 * 42 + 24, "~/app · zsh");
+  const cmd = el("div", "tline mono hi", f.body, { top: "22px" });
+  const rows = replay.rows.map((r, i) => {
+    const top = 22 + (i + 2) * 42;
+    const name = el("div", "tline mono", f.body, { top: top + "px" }); name.textContent = r.name;
+    const nums = el("div", "tline mono", f.body, { top: top + "px", left: "530px", width: "280px", textAlign: "right" }); nums.textContent = `${r.from} → ${r.to}`;
+    const bar = el("div", "abs", f.body, { left: "850px", top: top + 12 + "px", height: "18px", background: "#8F877A", borderRadius: "2px", width: "0px" });
+    const pct = el("div", "tline mono hi", f.body, { top: top + "px", left: "1275px", width: "110px", textAlign: "right" }); pct.textContent = r.pct + "%";
+    const note = el("div", "tline mono", f.body, { top: top + "px", left: "1420px", fontSize: "24px", color: "var(--dim)" }); note.textContent = r.note || "";
+    return { r, name, nums, bar, pct, note };
+  });
+  const total = el("div", "tline mono hi", f.body, { top: 22 + 10 * 42 + "px" });
+  total.innerHTML = '35 real outputs · 49,865 → 23,366 tokens · <span class="acc">53% fewer</span>';
+  add("S5", (t) => {
+    const txt = replay.cmd.text;
+    const n = clamp(Math.floor((t - replay.cmd.t) / 0.016) + 1, 0, txt.length);
+    cmd.innerHTML = esc(txt.slice(0, n)) + (t >= replay.cmd.t && t < replay.cmd.t + txt.length * 0.016 + 0.3 ? '<span class="cursor"></span>' : "");
+    for (const { r, name, nums, bar, pct, note } of rows) {
+      const p = outCubic(prog(t, r.t, r.t + 0.22));
+      for (const e of [name, nums, pct, note]) e.style.opacity = p.toFixed(3);
+      bar.style.width = (r.pct * 3.9 * outExpo(prog(t, r.t, r.t + 0.5))).toFixed(1) + "px";
+      bar.style.opacity = p.toFixed(3);
+    }
+    total.style.opacity = outCubic(prog(t, replay.total.t, replay.total.t + 0.25)).toFixed(3);
+  });
+  add("S5", K(sc.S5, "S5", [[{ text: "53%", color: "var(--accent)" }, { text: " fewer tokens." }]], { ...CAPSZ, y: 790, size: 96, style: "wave" }));
+}
+
+// ================= S6: live runs =================
+{
+  add("S6", kinetic(sc.S6, [[{ text: "−7%", color: "var(--accent)" }]], { x: 180, y: 130, size: 330, t0: cap.S6a.t0 - 0.05, t1: cap.S6a.t1, w0: 140, w1: 700, track: -0.05, lh: 1, style: "wave" }));
+  add("S6", K(sc.S6, "S6a", ["cost on held-out tasks"], { x: 1000, y: 250, size: 72, w0: 140, w1: 520, opsz: 28, track: -0.02, color: "var(--text)" }));
+  add("S6", kinetic(sc.S6, [[{ text: "−33%", color: "var(--mid)" }]], { x: 180, y: 520, size: 150, t0: cap.S6b.t0 - 0.05, t1: cap.S6b.t1, w0: 140, w1: 380, track: -0.04, lh: 1 }));
+  add("S6", K(sc.S6, "S6b", ["on tasks it was tuned on"], { x: 760, y: 568, size: 56, w0: 140, w1: 420, opsz: 28, track: -0.02, color: "var(--mid)" }));
+  add("S6", K(sc.S6, "S6c", ["50 of 50 answers correct"], { x: 180, y: 770, size: 72, w0: 140, w1: 520, opsz: 28, track: -0.02, color: "var(--text)" }));
+  add("S6", K(sc.S6, "S6d", ["Haiku, small runs"], { x: 184, y: 880, size: 32, mono: true, color: "var(--dim)", track: 0 }));
+}
+
+// ================= S7: notes =================
+{
+  const cards = [];
+  let y = 90;
+  notes.forEach((n, i) => {
+    const h = 26 + 40 + n.lines.length * 38 + 28;
+    const card = el("div", "abs", sc.S7, { left: "180px", top: y + "px", width: "1560px", height: h + "px", background: "var(--panel-2)", border: "1px solid var(--rule)", borderRadius: "12px", padding: "20px 30px" });
+    const lab = el("div", "", card, { fontSize: "26px", color: "var(--dim)", marginBottom: "10px", fontVariationSettings: fvs(460, 22) }); lab.textContent = n.label;
+    n.lines.forEach((ln, k) => { const d = el("div", "mono", card, { fontSize: "26px", lineHeight: "38px", whiteSpace: "pre", color: k === 0 ? "var(--hi)" : "var(--mid)" }); d.textContent = ln; });
+    cards.push({ card, n, i });
+    y += h + 26;
+  });
+  add("S7", (t) => {
+    cards.forEach(({ card, n, i }) => {
+      const p = outQuint(prog(t, n.t, n.t + 0.45));
+      const next = cards[i + 1] ? prog(t, cards[i + 1].n.t, cards[i + 1].n.t + 0.4) : 0;
+      card.style.opacity = (p * (1 - 0.45 * next)).toFixed(3);
+      card.style.transform = `translateX(${((1 - p) * 90).toFixed(1)}px)`;
+    });
+  });
+  add("S7", K(sc.S7, "S7", ["Short notes, exact lines."], { ...CAPSZ, y: 800, style: "wave" }));
+}
+
+// ================= S8: reads =================
+{
+  add("S8", Term(sc.S8, "S8", 110, 8));
+  add("S8", K(sc.S8, "S8", ["Unchanged? It says so."], { ...CAPSZ, y: 640 }));
+  add("S8", K(sc.S8, "S8a", ["Reruns: fixed, new, still failing."], { ...AUX, y: 770 }));
+}
+
+// ================= S9: IDE =================
+{
+  const f = windowFrame(sc.S9, 100, 110, 1720, 650, "app · legacy1.py");
+  const tree = el("div", "abs", f.body, { left: 0, top: 0, bottom: 0, width: "220px", borderRight: "1px solid var(--rule)", paddingTop: "18px" });
+  [["app", 0, 0], ["legacy1.py", 1, 1], ["legacy2.py", 1, 0], ["legacy3.py", 1, 0], ["…", 1, 0]].forEach(([n, d, sel]) => {
+    const r = el("div", "mono", tree, { fontSize: "24px", lineHeight: "40px", paddingLeft: 18 + d * 20 + "px", color: sel ? "var(--hi)" : "var(--dim)", background: sel ? "#24201C" : "transparent", whiteSpace: "pre" }); r.textContent = n;
+  });
+  const code = el("div", "abs mono", f.body, { left: "220px", top: 0, bottom: 0, width: "700px", paddingTop: "22px" });
+  const CODE = ["import os, sys", "from typing import *", "def f1(x):", "    l = [1,2,3]", "    if x == None: return l", '    except_value = eval("x")', "    return except_value"];
+  const mark = el("div", "abs", code, { left: 0, right: 0, top: "22px", height: "42px", background: "rgba(232,86,31,0.11)", opacity: 0 });
+  const bar = el("div", "abs", code, { left: 0, width: "4px", top: "22px", height: "42px", background: "var(--accent)", opacity: 0 });
+  CODE.forEach((c, i) => {
+    const r = el("div", "", code, { fontSize: "26px", lineHeight: "42px", whiteSpace: "pre", color: "#C9C2B7", position: "relative" });
+    r.innerHTML = `<span style="display:inline-block;width:58px;text-align:right;color:var(--faint);margin-right:26px">${i + 1}</span>${esc(c)}`;
+  });
+  const agent = el("div", "abs", f.body, { left: "920px", right: 0, top: 0, bottom: 0, borderLeft: "1px solid var(--rule)", padding: "22px 24px" });
+  const ah = el("div", "", agent, { fontSize: "22px", color: "var(--dim)", marginBottom: "16px", fontVariationSettings: fvs(460, 20) }); ah.textContent = "Agent";
+  const ask = el("div", "", agent, { fontSize: "28px", color: "var(--hi)", background: "#24201C", borderRadius: "10px", padding: "14px 18px", fontVariationSettings: fvs(430, 24), marginBottom: "18px" }); ask.textContent = ide.prompt.text;
+  const c1 = el("div", "", agent, { border: "1px solid var(--rule)", borderRadius: "10px", background: "var(--panel-2)", overflow: "hidden", marginBottom: "16px" });
+  const c1h = el("div", "mono", c1, { fontSize: "24px", padding: "12px 16px", color: "var(--hi)", whiteSpace: "pre", borderBottom: "1px solid var(--rule)", height: "52px" });
+  const c1b = el("div", "mono", c1, { fontSize: "24px", lineHeight: "36px", padding: "10px 16px", color: "var(--mid)", whiteSpace: "pre", height: "206px" });
+  const resEls = ide.res.map((r) => { const d = el("div", "", c1b); d.textContent = r.text; return d; });
+  const c2 = el("div", "", agent, { border: "1px solid var(--rule)", borderRadius: "10px", background: "var(--panel-2)" });
+  const c2h = el("div", "mono", c2, { fontSize: "24px", padding: "12px 16px", color: "var(--hi)", whiteSpace: "pre", height: "52px" });
+  add("S9", (t) => {
+    ask.style.opacity = outCubic(prog(t, ide.prompt.t, ide.prompt.t + 0.3)).toFixed(3);
+    c1.style.opacity = outCubic(prog(t, ide.get.t - 0.2, ide.get.t)).toFixed(3);
+    const n = clamp(Math.floor((t - ide.get.t) / ide.get.dt) + 1, 0, ide.get.text.length);
+    c1h.innerHTML = esc(ide.get.text.slice(0, n)) + (t >= ide.get.t && t < ide.res[0].t ? '<span class="cursor" style="height:24px;width:11px"></span>' : "");
+    ide.res.forEach((r, i) => { resEls[i].style.opacity = outCubic(prog(t, r.t, r.t + 0.15)).toFixed(3); resEls[i].style.color = i === 3 ? "var(--hi)" : "var(--mid)"; });
+    c2.style.opacity = outCubic(prog(t, ide.search.t - 0.2, ide.search.t)).toFixed(3);
+    const m = clamp(Math.floor((t - ide.search.t) / ide.search.dt) + 1, 0, ide.search.text.length);
+    c2h.innerHTML = esc(ide.search.text.slice(0, m)) + (t >= ide.search.t && t < ide.search.t + 0.5 ? '<span class="cursor" style="height:24px;width:11px"></span>' : "");
+    const mp = outCubic(prog(t, ide.mark, ide.mark + 0.3));
+    mark.style.opacity = mp; bar.style.opacity = mp;
+  });
+  add("S9", K(sc.S9, "S9", [[{ text: "Expand", color: "var(--text)" }, { text: " to the exact bytes." }]], { ...CAPSZ, y: 840 }));
+}
+
+// ================= S10: masking + sandbox =================
+{
+  add("S10", Term(sc.S10, "S10", 80, 5));
+  add("S10", K(sc.S10, "S10", ["Secrets masked. Runs sandboxed."], { ...CAPSZ, y: 450 }));
+  add("S10", K(sc.S10, "S10a", ["macOS Seatbelt, Linux bubblewrap"], { ...AUX, y: 570 }));
+  const cols = [{ id: "S10b", cx: 480, text: "Writes: project only", shape: "box" }, { id: "S10c", cx: 960, text: "Network: off", shape: "net" }, { id: "S10d", cx: 1440, text: "Credentials: unreadable", shape: "lock" }];
+  cols.forEach((c) => {
+    const g = el("div", "abs", sc.S10, { left: c.cx - 40 + "px", top: "670px", width: "80px", height: "80px" });
+    const line = "3px solid var(--text)";
+    if (c.shape === "box") { el("div", "abs", g, { inset: "4px", border: line, borderRadius: "10px" }); el("div", "abs", g, { left: "26px", top: "26px", width: "28px", height: "28px", background: "var(--text)", borderRadius: "4px" }); }
+    if (c.shape === "net") { el("div", "abs", g, { inset: "4px", border: line, borderRadius: "50%" }); el("div", "abs", g, { left: "-4px", top: "38px", width: "88px", height: "3px", background: "var(--accent)", transform: "rotate(-45deg)", borderRadius: "2px" }); }
+    if (c.shape === "lock") { el("div", "abs", g, { left: "12px", top: "36px", width: "56px", height: "40px", border: line, borderRadius: "8px" }); el("div", "abs", g, { left: "22px", top: "6px", width: "36px", height: "36px", border: line, borderBottom: "none", borderRadius: "18px 18px 0 0" }); }
+    c.g = g;
+    add("S10", K(sc.S10, c.id, [c.text], { cx: c.cx, bw: 460, align: "center", y: 780, size: 34, w0: 160, w1: 450, opsz: 24, track: -0.01, color: "var(--mid)" }));
+  });
+  add("S10", (t) => cols.forEach((c) => { const t0 = cap[c.id].t0; const p = prog(t, t0 - 0.05, t0 + 0.45); c.g.style.opacity = p > 0 ? 1 : 0; c.g.style.transform = `scale(${lerp(0.4, 1, outBack(p, 1.8)).toFixed(3)})`; }));
+}
+
+// ================= S11: guard =================
+{
+  add("S11", Term(sc.S11, "S11", 60, 7));
+  add("S11", K(sc.S11, "S11", ["Blocked before it runs."], { ...CAPSZ, y: 500 }));
+  add("S11", K(sc.S11, "S11b", ["28 rules · 115 tests pass"], { x: 0, y: 620, size: 30, mono: true, align: "center", color: "var(--dim)", track: 0 }));
+  add("S11", K(sc.S11, "S11a", ["Audit log, hash-chained."], { ...AUX, y: 705 }));
+  const BW = 190, BG = 70, BX = (W - (5 * BW + 4 * BG)) / 2, BY = 780;
+  const blocks = [], links = [];
+  for (let i = 0; i < 5; i++) {
+    const b = el("div", "abs mono", sc.S11, { left: BX + i * (BW + BG) + "px", top: BY + "px", width: BW + "px", height: "70px", border: "1px solid #4A433C", borderRadius: "10px", background: "var(--panel)", fontSize: "26px", color: "var(--mid)", display: "flex", alignItems: "center", justifyContent: "center" });
+    b.textContent = "row " + (i + 1);
+    blocks.push(b);
+    if (i < 4) links.push(el("div", "abs", sc.S11, { left: BX + i * (BW + BG) + BW + "px", top: BY + 34 + "px", width: BG + "px", height: "3px", background: "var(--faint)", transformOrigin: "left center" }));
+  }
+  const sweep = el("div", "abs", sc.S11, { top: BY + 68 + "px", height: "4px", background: "var(--accent)", borderRadius: "2px", left: BX + "px", width: "0px" });
+  const t0 = cap.S11a.t0;
+  add("S11", (t) => {
+    blocks.forEach((b, i) => { const p = prog(t, t0 + i * 0.18, t0 + i * 0.18 + 0.35); b.style.opacity = p > 0 ? 1 : 0; b.style.transform = `translateY(${((1 - outBack(p, 1.6)) * 26).toFixed(1)}px)`; });
+    links.forEach((l, i) => { l.style.transform = `scaleX(${outCubic(prog(t, t0 + i * 0.18 + 0.2, t0 + i * 0.18 + 0.45)).toFixed(3)})`; });
+    const sp = prog(t, t0 + 1.2, t0 + 1.9);
+    sweep.style.width = (sp * (5 * BW + 4 * BG)).toFixed(1) + "px";
+    sweep.style.opacity = t > cap.S11a.t1 ? 0 : 1;
+  });
+}
+
+// ================= S12: memory + skills =================
+{
+  add("S12", K(sc.S12, "S12a", ["Facts with trust levels."], { x: 120, y: 90, size: 56, w0: 140, w1: 480, opsz: 28, track: -0.02, color: "var(--text)" }));
+  const rects = memory.scopes.map((m, i) => {
+    const inset = i * 46;
+    const r = el("div", "abs", sc.S12, { left: 120 + inset + "px", top: 210 + inset + "px", width: 800 - inset * 2 + "px", height: 520 - inset * 2 + "px", border: "2px solid " + (i === 3 ? "var(--accent)" : "#4A433C"), borderRadius: "18px" });
+    const lb = el("div", "mono", r, { position: "absolute", left: "18px", top: "10px", fontSize: "26px", color: i === 3 ? "var(--hi)" : "var(--mid)" }); lb.textContent = m.name;
+    return { r, m };
+  });
+  const chips = memory.trust.map((m, i) => {
+    const e = el("div", "abs mono", sc.S12, { left: 120 + i * 262 + "px", top: "790px", padding: "10px 20px", border: "1px solid " + (i === 0 ? "var(--hi)" : "#4A433C"), borderRadius: "10px", fontSize: "26px", color: i === 0 ? "var(--hi)" : "var(--mid)" });
+    e.textContent = m.name;
+    return { e, m };
+  });
+  add("S12", (t) => {
+    rects.forEach(({ r, m }) => { const p = prog(t, m.t, m.t + 0.5); r.style.opacity = outCubic(prog(t, m.t, m.t + 0.2)).toFixed(3); r.style.transform = `scale(${lerp(0.92, 1, outQuint(p)).toFixed(4)})`; });
+    chips.forEach(({ e, m }) => { const p = outCubic(prog(t, m.t, m.t + 0.3)); e.style.opacity = p.toFixed(3); e.style.transform = `translateY(${((1 - p) * 16).toFixed(1)}px)`; });
+  });
+  add("S12", K(sc.S12, "S12b", ["Skills you enable."], { x: 1040, y: 90, size: 56, w0: 140, w1: 480, opsz: 28, track: -0.02, color: "var(--text)" }));
+  const spine = el("div", "abs", sc.S12, { left: "1010px", top: "250px", width: "3px", height: "0px", background: "var(--accent)", borderRadius: "2px" });
+  const steps = skills.map((s, i) => {
+    const top = 250 + i * 190;
+    const cmd = el("div", "abs mono", sc.S12, { left: "1040px", top: top + "px", fontSize: "26px", color: "var(--hi)", whiteSpace: "pre" }); cmd.textContent = s.cmd;
+    return { cmd, s, top };
+  });
+  skills.forEach((s, i) => add("S12", K(sc.S12, s.id, [s.note], { x: 1040, y: 250 + i * 190 + 50, size: 52, w0: 140, w1: 420, opsz: 28, track: -0.02, color: i === 2 ? "var(--text)" : "var(--mid)" })));
+  add("S12", (t) => {
+    steps.forEach(({ cmd, s }) => { const p = outCubic(prog(t, s.t - 0.05, s.t + 0.25)); cmd.style.opacity = p.toFixed(3); cmd.style.transform = `translateX(${((1 - p) * 20).toFixed(1)}px)`; });
+    spine.style.height = (lerp(0, 430, outCubic(prog(t, skills[0].t, skills[2].t + 0.3)))).toFixed(1) + "px";
+  });
+}
+
+// ================= S13: reach =================
+{
+  add("S13", K(sc.S13, "S13", ["Claude Code: live. Others: preview."], { ...CAPSZ, y: 150, size: 68 }));
+  add("S13", K(sc.S13, "S13a", ["Gemini CLI · Qwen Code · OpenCode · Cursor · Codex CLI · Copilot CLI · Zed · Kiro · Goose"], { ...AUX, y: 270, size: 30 }));
+  const els = tools.map((tl, i) => {
+    const col = i % 4, row = Math.floor(i / 4);
+    const e = el("div", "abs mono", sc.S13, { left: 150 + col * 440 + "px", top: 400 + row * 110 + "px", fontSize: "38px", color: "var(--hi)", whiteSpace: "pre" });
+    e.textContent = tl.name;
+    return { e, tl };
+  });
+  add("S13", (t) => els.forEach(({ e, tl }) => { const p = outQuint(prog(t, tl.t, tl.t + 0.4)); e.style.opacity = p.toFixed(3); e.style.transform = `translateY(${((1 - p) * 30).toFixed(1)}px)`; e.style.color = prog(t, tl.t, tl.t + 0.5) < 1 ? "var(--accent)" : "var(--hi)"; }));
+  add("S13", K(sc.S13, "S13b", ["/sieve:install   /sieve:doctor   /sieve:stats"], { x: 0, y: 800, size: 36, mono: true, align: "center", color: "var(--mid)", track: 0 }));
+}
+
+// ================= S14: operations =================
+{
+  const cols = [{ id: "S14a", x: 90, cmd: "sieve dash", text: "Local dashboard." }, { id: "S14b", x: 680, cmd: "sieve proxy", text: "Opt-in gateway." }, { id: "S14c", x: 1270, cmd: "sieve sync", text: "Encrypted folder sync." }];
+  cols.forEach((c) => {
+    const rule = el("div", "abs", sc.S14, { left: c.x + "px", top: "380px", width: "0px", height: "2px", background: "var(--faint)" });
+    const cm = el("div", "abs mono", sc.S14, { left: c.x + "px", top: "410px", fontSize: "38px", color: "var(--hi)" }); cm.textContent = c.cmd;
+    add("S14", (t) => { const p = outCubic(prog(t, cap[c.id].t0, cap[c.id].t0 + 0.4)); rule.style.width = (p * 540).toFixed(1) + "px"; cm.style.opacity = p.toFixed(3); });
+    add("S14", K(sc.S14, c.id, [c.text], { x: c.x, y: 490, size: 52, w0: 140, w1: 480, opsz: 28, track: -0.02, color: "var(--text)", style: "drop" }));
+  });
+  add("S14", K(sc.S14, "S14d", ["stats · export · import · service · upgrade · purge"], { x: 0, y: 760, size: 32, mono: true, align: "center", color: "var(--dim)", track: 0 }));
+}
+
+// ================= S15: close (paper) =================
+const logoK = makeLogo(sceneK, 3);
+const wordK = kinetic(sceneK, ["Sieve"], { x: 0, y: 0, size: 150, t0: at.wordK, t1: null, w0: 100, w1: 660, stagger: 0.05, dur: 0.8, track: -0.045, color: "var(--ink)" });
+let LK = null;
+{
+  add("S15", K(sceneK, "S15a", ["Never blocks the agent. Nothing is lost."], { ...AUX, y: 560, size: 44, color: "var(--ink-dim)" }));
+  add("S15", K(sceneK, "S15b", ["Network features are opt-in."], { ...AUX, y: 640, size: 44, color: "var(--ink-dim)" }));
+  add("S15", K(sceneK, "S15c", ["github.com/mithunreddyy/sieve"], { x: 0, y: 740, size: 32, mono: true, align: "center", color: "var(--ink)", track: 0 }));
+}
+
+// ================= seek =================
+const vis = (e, v) => { e.style.visibility = v ? "visible" : "hidden"; };
+window.seek = function (t) {
+  vis(sceneA, t < 4.6);
+  updaters.S1.forEach((u) => u(t));
+  const wp = inOutQuart(prog(t, at.wipeStage, at.wipeStage + 0.55));
+  stage.style.transform = `translateY(${((1 - wp) * H).toFixed(2)}px)`;
+  vis(stage, t >= at.wipeStage && t < at.wipePaper + 0.7);
+  for (let n = 2; n <= 14; n++) {
+    const k = "S" + n, [s, e] = S[k];
+    const on = t >= s - 0.05 && t <= e + 0.05;
+    vis(sc[k], on);
+    if (!on) continue;
+    const i = outCubic(prog(t, s, s + 0.3));
+    const o = inOutCubic(prog(t, e - 0.25, e));
+    sc[k].style.opacity = (i * (1 - o)).toFixed(3);
+    sc[k].style.transform = `translateY(${((1 - i) * 26 - o * 18).toFixed(1)}px)`;
+    updaters[k].forEach((u) => u(t));
+  }
+  const wp2 = inOutQuart(prog(t, at.wipePaper, at.wipePaper + 0.6));
+  paperK.style.transform = `translateY(${((1 - wp2) * H).toFixed(2)}px)`;
+  vis(paperK, t >= at.wipePaper);
+  if (t >= at.wipePaper) {
+    updaters.S15.forEach((u) => u(t));
+    logoK.place(LK.logoX, 380, 150);
+    logoK.update(t, at.logoK, 0.8, 0.04);
+    wordK.box.style.left = LK.wordX + "px";
+    wordK.box.style.top = 380 - 150 * 0.62 + "px";
+    wordK.update(t);
+  }
+};
+
+window.ready = (async () => {
+  await document.fonts.load('400 20px "JBM"');
+  await document.fonts.load('500 20px "JBM"');
+  await document.fonts.load('400 40px "InterV"');
+  await document.fonts.ready;
+  wordK.update(99);
+  const ww = wordK.box.getBoundingClientRect().width;
+  const total = 150 + 40 + ww, left = (W - total) / 2;
+  LK = { logoX: left + 75, wordX: left + 190 };
+  seek(0);
+  return true;
+})();
+const q = new URLSearchParams(location.search);
+window.ready.then(() => {
+  if (q.has("t")) seek(parseFloat(q.get("t")));
+  else if (q.has("play")) { const s0 = performance.now(); const tick = () => { seek(((performance.now() - s0) / 1000) % 60); requestAnimationFrame(tick); }; tick(); }
+});
+</script>
+</body>
+</html>

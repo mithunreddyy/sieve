@@ -84,6 +84,10 @@ export const GLOBAL_MIGRATIONS: Migration[] = [
     db.run(`CREATE TABLE proxy_alerts (
       scope TEXT NOT NULL, key TEXT NOT NULL, pct INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (scope, key, pct))`);
   },
+  (db) => {
+    // ADR 0028: which arm of the terse-note holdout a call was in (null: not in the experiment).
+    db.run("ALTER TABLE proxy_calls ADD COLUMN arm TEXT");
+  },
 ];
 
 export const PROJECT_MIGRATIONS: Migration[] = [

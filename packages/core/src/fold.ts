@@ -219,7 +219,8 @@ export interface FoldInput {
 
 export type FoldDecision = { kind: "pass" } | { kind: "replace"; text: string; extractor: string };
 
-function worthIt(originalLen: number, newLen: number): boolean {
+/** Does replacing an output of this length with one of newLen save enough to be worth it? */
+export function worthIt(originalLen: number, newLen: number): boolean {
   const saved = originalLen - newLen;
   return saved >= THRESHOLDS.minSaveChars && saved >= originalLen * THRESHOLDS.minSaveRatio;
 }

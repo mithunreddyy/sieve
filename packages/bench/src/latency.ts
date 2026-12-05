@@ -292,6 +292,73 @@ export async function runLatency(n = 300): Promise<LatencyRow[]> {
       p60,
       Math.min(n, 100),
     );
+    // A long JSON array goes through crush.ts (errors, matches, outliers, diversity): all O(n).
+    const jsonRows = (() => {
+      const payloads = Array.from({ length: 30 }, (_, i) => {
+        const rows = Array.from({ length: 2500 }, (_, k) => ({
+          id: k,
+          name: `service-${k % 97}`,
+          status: k === 1777 + i ? 503 : 200,
+          ms: 20 + (k % 11),
+          region: k % 50 === 0 ? "ap-south-1" : "us-east-1",
+        }));
+        const full = JSON.stringify(rows, null, 1);
+        const file = join(tdir, `json-${i}.txt`);
+        write(file, full);
+        return JSON.stringify({
+          session_id: "sb",
+          cwd,
+          hook_event_name: "PostToolUse",
+          transcript_path: join(home, "claude", "projects", "-p", "sb.jsonl"),
+          tool_name: "Bash",
+          tool_input: { command: "curl -s localhost:8080/health", description: "check service-42 health" },
+          tool_response: {
+            stdout: full.slice(0, 29_999),
+            stderr: "",
+            interrupted: false,
+            persistedOutputPath: file,
+            persistedOutputSize: Buffer.byteLength(full),
+          },
+        });
+      });
+      return (i: number) => payloads[i % 30]!;
+    })();
+    // Cross-call block dedup: 3.5 KB outputs that pass whole, each sharing a 40-line block with the
+    // ones before, so every call both searches and grows the same reader's index.
+    const dedupOut = (i: number) =>
+      JSON.stringify({
+        session_id: "dd",
+        cwd,
+        hook_event_name: "PostToolUse",
+        tool_name: "Bash",
+        tool_input: { command: `npm ls --depth ${i}` },
+        tool_response: {
+          stdout: [
+            `tree ${i}`,
+            ...Array.from(
+              { length: 40 },
+              (_, k) => `  dependency ${k}: @scope/package-${k}@1.${k}.0 resolved`,
+            ),
+            ...Array.from({ length: 8 }, (_, k) => `  extra ${i}-${k}: unique line for call ${i}`),
+          ].join("\n"),
+          stderr: "",
+          interrupted: false,
+        },
+      });
+    await Bun.sleep(2000); // start with the previous rows' background indexing drained
+    await measure(
+      "go shim, warm, PostToolUse 3.5 KB output, cross-call block dedup against the reader's index",
+      [SHIM, "claude-code", "PostToolUse"],
+      dedupOut,
+      Math.min(n, 100),
+    );
+    await Bun.sleep(2000);
+    await measure(
+      "go shim, large, PostToolUse 2,500-item JSON array (crush) kept whole in a file → 2 KB receipt",
+      [SHIM, "claude-code", "PostToolUse"],
+      jsonRows,
+      30,
+    );
     for (const [kbytes, what] of [
       [250, "250 KB (just under the read bound)"],
       [600, "600 KB (over the bound: not read, archived as a partial)"],

@@ -6,7 +6,7 @@ Each slice is a vertical slice: it ships working and tested before the next star
 
 ## Open items before a public release
 - **Benchmark harness and raw results are now in the repo** (`packages/bench/live/`: `bench.py`, `report.py`, the dev and held-out task generators, and the stored per-run results), so the README's live numbers can be re-derived (`report.py` regenerates the tables from `results/*.jsonl`) and re-run (about 0.5 cent per Haiku run). The README's *How it works* and *Results* sections replace the old *What happens today*.
-- **First Linux CI run (2026-11-12): two failures, both fixed, neither yet re-run on Linux.** (1) **A real isolation bug**: the bubblewrap sandbox did not deny a folder inside the project (a later `--bind` shadowed the earlier `--tmpfs`); denies are now mounted last, with tests that fail on the old order. (2) A tokenizer test timed out on the slower runner (its exact-count reference is quadratic); smaller inputs, still past the 256-character giant threshold. The `offline` job (suite in an empty network namespace) had never run and would have failed for every test that hosts a local server, because a new namespace leaves loopback down; it now brings `lo` up (no route out; the next step proves it) and was checked by running the whole suite under a no-network sandbox here (978 pass; the 7 failures all start a local server). Also seen and left: a background indexing task occasionally finishes after a test has closed its daemon's database ("Cannot use a closed database", logged, not failing).
+- **First Linux CI run (2026-11-12): two failures, both fixed and then re-run green on CI (all six jobs, including `sandbox-linux` with a real bubblewrap backend and the `offline` job).** (1) **A real isolation bug**: the bubblewrap sandbox did not deny a folder inside the project (a later `--bind` shadowed the earlier `--tmpfs`); denies are now mounted last, with tests that fail on the old order. (2) A tokenizer test timed out on the slower runner (its exact-count reference is quadratic); smaller inputs, still past the 256-character giant threshold. The `offline` job (suite in an empty network namespace) had never run and would have failed for every test that hosts a local server, because a new namespace leaves loopback down; it now brings `lo` up (no route out; the next step proves it) and was checked by running the whole suite under a no-network sandbox here (978 pass; the 7 failures all start a local server). Also seen and left: a background indexing task occasionally finishes after a test has closed its daemon's database ("Cannot use a closed database", logged, not failing).
 - **Algorithm round 3 (2026-11-12; ADRs 0024, 0025).** Benchmark hardened: neutral environment (the user's other plugins off for runs only; they had added 6–13K tokens to every run), five runs per task per arm, every tool call recorded, dev and held-out sets, held-out written first and run once. Found and fixed: a cold daemon lost the session's first prompt (the shim now spools what it cannot deliver; the daemon replays it; transcript fallback); the agent re-checked the matching-lines note by re-running (note made checkable and explicit); repetitive output in no known format fell back to head and tail (new `repeats` extractor: template folding with rare lines kept verbatim). **Dev: cost −33%, context −17%, 30/30. Held-out: cost −7%, context −6%, 20/20 (Sonnet subset −8%).** The held-out figure is the honest one. Context Mode was not run (the user's choice: they have their own `~/.context-mode` data), so there is no head-to-head result.
 - **Is Sieve reducing tokens? (2026-11-12, ADR 0022).** Measured against what Claude Code itself shows, not the raw output. (1) **WebFetch was never shortened**: its result shape `{bytes, code, codeText, durationMs, result, url}` was unknown to the adapter, so no receipt could be written back, yet a fold was counted: the project's "95% fewer" all-time figure was almost entirely these phantom WebFetch folds. Fixed (the receipt goes into `result`), and a fold is now counted only when the adapter can write it back. Not yet seen live. (2) The replay benchmark now uses Claude Code's behaviour as its baseline (output over 30,000 bytes is a 2 KB preview either way): **53% fewer tokens than Claude Code alone on 35 real outputs (was reported as 81% against the raw output)**, no fact lost that Claude Code alone would have shown. It found a JSON receipt with an empty body (the first line was over budget); fixed. (3) Sieve's own overhead is now recorded (`injections` table) and `sieve stats` reports a net figure. (4) Overhead cut: no state block after a canceled `/compact`; open errors only while recent (at most 5); no recall pointers to older versions of files that changed. Claude Code defers MCP tool schemas behind its tool search, so their size is not paid up front.
 - **Paired live runs (2026-11-12, 8 pairs, Haiku; ADR 0022):** cost −9%, uncached input −21%, all input including cache reads +44% (25 turns against 16), 8/8 correct in both arms. Sieve did not help on a needle-in-a-list JSON task (+20% cost: the receipt dropped the record, and two extra turns fetched it). WebFetch receipts seen live after the fix (11,021 → 2,069 tokens for one page). Too few pairs for a percentage claim. Next lever: prompt-aware receipts, which would need invariant 3 changed (owner's call).
@@ -36,7 +36,7 @@ Each slice is a vertical slice: it ships working and tested before the next star
 | `sieve_run` (no isolation) with receipts | ✅ | `packages/daemon/src/jobs.ts`. Process-group kill on timeout, background handles via `sieve_get j_…`, JS/TS on Sieve's own Bun. States `isolation: none`. |
 | `sieve_get`, `sieve_search` | ✅ | 100 KB pages with a continuation line; RRF k=60 + 14-day recency + session boost, 5 per page, cursor, timeline sort, scopes. |
 | Claude Code adapter + setup with backup and rollback | ✅ | `packages/adapters/claude-code`. Replaces any tool's output via `updatedToolOutput`. Idempotent; rollback on failed check; `--remove` per ADR 0004. |
-| Benchmark harness: 5 tasks + latency micro-benchmarks | 🟡 | `packages/bench`. Offline replay of 5 **synthetic** tasks + end-to-end hook latency. The paired real-agent runner (task success, CIs, cost) is not built. Results: [docs/bench/slice-1.md](docs/bench/slice-1.md). |
+| Benchmark harness: 5 tasks + latency micro-benchmarks | 🟡 | `packages/bench`. Offline replay of 5 **synthetic** tasks + end-to-end hook latency. The paired real-agent runner is built (`packages/bench/live/`, run on Claude Code with Haiku and a Sonnet subset; results in the README and ADRs 0022-0025). Results: [docs/bench/slice-1.md](docs/bench/slice-1.md). |
 | Also shipped | ✅ | `sieve_index` (path via `git ls-files`, or content), `sieve_stats`, `sieve doctor` (versions, daemon, hooks fired, config, DB integrity, MCP handshake + schema token cost, isolation), TS hook fallback `sieve hook`. |
 
 **Deviations from prompt.md, with reasons**
@@ -50,7 +50,7 @@ Each slice is a vertical slice: it ships working and tested before the next star
 
 **Known gaps carried forward**
 - Windows: the shim cross-compiles, but the daemon listens on a Unix socket; named-pipe support and a Windows CI run are needed before Windows is claimed.
-- CI is written (`.github/workflows/ci.yml`) but has **not run yet**: it needs the repo pushed to GitHub. Jobs: lint, typecheck, Go tests and all tests on Linux; the full test suite on macOS; a networking-off test run (Linux network namespace); the replay gate on real output; and a Windows shim build. There is no Windows test job: the daemon listens on a Unix socket and has no named-pipe transport yet (see below).
+- CI (`.github/workflows/ci.yml`) runs on GitHub and is green. Jobs: lint, typecheck, Go tests and all tests on Linux; the full test suite on macOS; a networking-off test run (Linux network namespace); the replay gate on real output; and a Windows shim build. There is no Windows test job: the daemon listens on a Unix socket and has no named-pipe transport yet (see below).
 - `sieve upgrade`'s drain-and-restart on binary change is designed (DESIGN §2) but not built.
 - Retention (30 days unread, 500 MB cap, 14-day project cleanup) is designed, not built.
 
@@ -79,6 +79,8 @@ Each slice is a vertical slice: it ships working and tested before the next star
 **Known gaps carried forward**
 - No captured fixtures yet for cargo, rspec, playwright, gcc (clang only), yarn, poetry; no Windows-specific output.
 - Diff-aware reruns ("2 now pass, 1 new failure") are slice 3, with the watchers.
+
+**Added 2026-12-05 (ADR 0027):** the JSON extractor selects array items by error, tool-call term, outlier and diversity instead of position (`extract/crush.ts`); cross-call block dedup shortens a whole-passing output to its new lines plus pointers into earlier archived outputs of the same reader and epoch (`blockdedup.ts`). An error-line sweep over the diagnostic, test and log fixtures is a test (`errors-kept.test.ts`): every error line is kept verbatim, or for grouped tsc diagnostics by its listed location. Dedup runs only for agents with a reliable compaction signal, and only on shell, search and MCP output. Neither is measured in a paired live run yet.
 
 ## Slice 3: Watchers, smart reads, staleness ✅ (2026-11-10)
 
@@ -154,16 +156,16 @@ Codex, Gemini CLI, Copilot CLI, Cursor, OpenCode (in-process). Event-gap filling
 - Real-agent runs for all five new adapters; until then they stay "preview".
 - Cursor's base hook fields (`hook_event_name`, `workspace_roots`) and the shape of `tool_output` for non-shell tools are unconfirmed.
 - Copilot CLI on Windows needs a `powershell` hook entry.
-- Qwen Code, VS Code Copilot, Windsurf, Cline/Roo, Kiro, Zed, Pi, Aider, Goose: slice 12.
+- VS Code Copilot, Windsurf, Cline/Roo, Pi, Aider: slice 12, not built (no source I could verify). Qwen Code, Kiro, Zed, Goose: built as preview.
 - File-change notices call a change "not by your edits" when it came from the agent's own shell scripts; only edits through its edit tools count as its own.
 
-## Slice 6: Sandbox isolation + secret masking 🟡 macOS and masking done; Linux unrun; Windows not built (2026-11-11)
+## Slice 6: Sandbox isolation + secret masking 🟡 macOS, Linux (bubblewrap) and masking done; Windows not built; Landlock never run (2026-11-11)
 
 | Item | Status | Where / notes |
 |---|---|---|
 | Secret masking before storage | ✅ | `core/src/secrets.ts`. Archive, sources, log rows/keys, decisions, command keys, signatures, `sieve_run` output. Known formats, context rules, CLI flags, `.env` values, narrow entropy rule. Zero changes on the 35 captured fixtures, this repo's source and its lockfile (tested). 1.9 MB scanned in ~60 ms. ADR 0009. |
 | Seatbelt sandbox (macOS) | ✅ tested here | `packages/sandbox`. Writes limited to project + scratch + grants; network off; credential folders unreadable; environment allowlist. Tested by trying to escape on the real backend: write outside, reach a local server, read a denied folder, leak an env var, outlive the timeout. Also verified with the compiled binary running JS as Bun inside the sandbox. |
-| bubblewrap sandbox (Linux) | 🟡 ran once in CI and **failed**; fixed, not yet re-verified on Linux | The first Linux CI run (2026-11-12) executed the real sandbox tests on a runner with bubblewrap and found a real isolation failure: a denied folder inside the project (`vault/`) was readable, because its `--tmpfs` was mounted before the project `--bind` and bubblewrap lets a later mount shadow an earlier one (Seatbelt lets a deny win, which hid this on macOS). Fixed by mounting every deny after the binds, with ordering tests that fail on the old order and run on any machine. **Until a Linux CI run passes, do not rely on Linux isolation.** The `sandbox-linux` job has still not run (it needs the quality job to pass). |
+| bubblewrap sandbox (Linux) | ✅ passes on a GitHub Ubuntu runner (after one real failure, fixed) | The first Linux CI run (2026-11-12) executed the real sandbox tests on a runner with bubblewrap and found a real isolation failure: a denied folder inside the project (`vault/`) was readable, because its `--tmpfs` was mounted before the project `--bind` and bubblewrap lets a later mount shadow an earlier one (Seatbelt lets a deny win, which hid this on macOS). Fixed by mounting every deny after the binds, with ordering tests that fail on the old order and run on any machine. The `sandbox-linux` job now runs and passes (it fails if no backend works). The evidence is one runner image: other kernels and distributions are untested. |
 | Landlock + seccomp helper (Linux fallback) | ⬜ | Not started. |
 | Windows (AppContainer + Job Object) | ⬜ | `isolation: none (no sandbox backend for win32 yet)`. |
 | Per-call grants | ✅ | `sieve_run` takes `network` (hosts), `writable`, `env`. Sanity-checked (never `/`, home, system or credential paths). Not yet checked by Guard (slice 7). |
@@ -177,7 +179,7 @@ Codex, Gemini CLI, Copilot CLI, Cursor, OpenCode (in-process). Event-gap filling
 - Bugs found by testing: `realish()` dropped the first letter of a path directly under `/`; extra deny-read paths were not resolved to real paths, so a `SIEVE_HOME` under macOS `/tmp` was silently not denied; a deny covering the project itself broke `getcwd`; `curl -u user:pass` was not recognised; a decision topic containing a secret could never be superseded.
 
 **Known gaps carried forward**
-- Linux bubblewrap failed its first real run (see above) and is unverified since the fix; Windows has no backend; Landlock fallback not built.
+- Linux bubblewrap failed its first real run (see above), was fixed, and passes on one CI runner image; Windows has no backend; the Landlock fallback has never run.
 - Reads are open apart from the credential list.
 - Grants are only sanity-checked until Guard (slice 7).
 - Masking misses secrets in prose or formats not listed, and does not touch what the agent's own tools print.
@@ -224,7 +226,7 @@ Codex, Gemini CLI, Copilot CLI, Cursor, OpenCode (in-process). Event-gap filling
 | Supersession, retraction, restatement | ✅ | Single-valued predicates close the old row; nothing deleted except `memory prune --yes`. |
 | `sieve_remember` / `sieve_recall` | ✅ | Tool list is now ten. Credentials are refused, not masked. |
 | Injection | ✅ | Core block (≤8 asserted, no clock) at start / compaction / subagent; relevant block (≤5, word overlap × 30-day half-life × use boost × trust) on first prompt and after compaction. Says the user's message overrides. |
-| Capture by rule | 🟡 | Commits, PR URLs, answered-question decisions, explicit remembers. Edited files and tool errors are not facts (they are in the session log). **Model extraction not built** (needs an opt-in model or key). |
+| Capture by rule | 🟡 | Commits, PR URLs, answered-question decisions, explicit remembers. Edited files and tool errors are not facts (they are in the session log). Model extraction is built, opt-in (ADR 0014). |
 | Markdown sync | ✅ | `.sieve/memory/*.md`, edits read back, deletes retract; read-back capped at `observed` (ADR 0011). |
 | Facts marked possibly stale when a file they name changes | ✅ (mtime check) | Left out of blocks, flagged by `sieve_recall`. Not driven by the git watcher; facts naming no file are never flagged. |
 | Skills: import, checksum, enable/disable, verify | ✅ | Folder and git clone (tested against a local repo; https/ssh not run in the suite). Added disabled; tampered skills refuse to load. |
@@ -252,7 +254,7 @@ Codex, Gemini CLI, Copilot CLI, Cursor, OpenCode (in-process). Event-gap filling
 | Quality canary (opt-in) | 🟡 | `[canary] sample` flags a deterministic fraction of folds; the dashboard marks them and "view original" shows the archived original beside the reason. No automatic comparison or scoring. |
 | Dollar estimate | ✅ labelled | Tokens saved × `[prices] input_per_mtok` (default $3). A price you set, not a measurement. |
 | Cache-hit rate | ⬜ | Shown as "not measured"; only the proxy (slice 10) can measure it. |
-| OS notification when hooks stop firing | ⬜ | Not built. `status`/`doctor` and the dashboard show hook health; nothing pushes. |
+| OS notification when hooks stop firing | ✅ opt-in | `sieve notify-check` (run by the daemon when `[notify] enabled = true`) also reports an agent whose config is fine but whose hooks have not fired in 7 days; only an agent that has fired before is reported. |
 
 **Known gaps**
 - Recall pointers are shown to the model but not stored, so the dashboard cannot list them.
@@ -273,6 +275,8 @@ Codex, Gemini CLI, Copilot CLI, Cursor, OpenCode (in-process). Event-gap filling
 | Docker / systemd / Worker templates | 🟡 | `deploy/`. Written, not built or run. The Worker only trims and forwards. |
 
 **Known gaps:** see ADR 0012 (no live provider; Gemini minimal; token estimate is characters ÷ 3.6; session identity heuristic).
+
+**Added 2026-12-05:** `[proxy] terse` (off by default) appends a fixed terse-output note on Anthropic requests, with a 10% holdout recorded per call (`proxy_calls.arm`); `sieve proxy report` gives the difference with a 95% interval and claims nothing below 20 sessions per arm (ADR 0028). Thinking blocks stay untouched by decision (ADR 0029), which also records two risks: `archiveOld` and budget notes edit history, which preserved-thinking models (Fable 5.1+, Opus 5.5, Sonnet 5.5) check; untested because no live provider has been used.
 ## Slice 11: Session export/import, encrypted sync, login service, upgrade ✅ built and tested on one machine; never run between real machines or under a real launchd/systemd (2026-11-11)
 
 | Item | Status | Where / notes |
@@ -289,17 +293,19 @@ Codex, Gemini CLI, Copilot CLI, Cursor, OpenCode (in-process). Event-gap filling
 | Item | Status | Notes |
 |---|---|---|
 | Adapters: Zed, Kiro | 🟡 preview, MCP only | `packages/adapters/mcp-only`. Shapes from each product's docs; never run. A settings file with comments (Zed's default) is read for `status`/`doctor` but never rewritten: setup prints the block to merge by hand. |
-| Adapters: Qwen Code, Windsurf, Cline/Roo, VS Code Copilot, Pi, Aider, Goose | ⬜ | No source I could verify; not guessed. |
+| Adapter: Qwen Code | 🟡 preview, hooks + MCP | `packages/adapters/qwen-code`. Written from Qwen Code's hooks documentation and the installed 0.26.0. Checked: unit tests, a daemon test through the real shim, and `qwen mcp list` reports the MCP server Sieve wrote into a temporary HOME as Connected. **Never run in a live model session.** Qwen cannot replace tool output, so it archives and adds notes only. |
+| Adapter: Goose | 🟡 preview, MCP only | `packages/adapters/mcp-only/src/goose.ts`. Edits `config.yaml` as text with one marked block and refuses unless the parsed result equals the old document plus the Sieve entry. Checked: `goose info -v` on a temporary `GOOSE_PATH_ROOT` lists the extension. Never run in a live session; no hooks. |
+| Adapters: Windsurf, Cline/Roo, VS Code Copilot, Pi, Aider | ⬜ | No source I could verify; not guessed. |
 | Local reranker | 🟡 built, **off** | Hash reranker measured no better than lexical search (ADR 0014). Command provider for a neural embedder you run. No model shipped. |
-| Paired benchmark | 🟡 analysis + protocol only | `bun run bench paired`; `docs/bench-protocol.md`. **No agent runs, so no published result.** |
+| Paired benchmark | ✅ run, small | `packages/bench/live/` (harness, tasks, raw results). Claude Code + Haiku, 5 runs per arm: dev cost −33% / context −17% (30/30 correct), held-out cost −7% / context −6% (20/20 correct); Sonnet subset −8%. See the README and ADRs 0022-0025. One agent, one cheap model, short tasks. |
 | CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.md, threat model | ✅ | `docs/threat-model.md` is the current one; SECURITY.md no longer carries the slice-1 text. |
 | Zero-network default | ✅ tested | Call-site allow-list test + hook flow under a network-denied Seatbelt profile (macOS). |
 | Kill/hang fault injection | ✅ | `binary.test.ts`, `shim/main_test.go`. |
-| One-command install, no runtime | 🟡 | Release workflow + checksummed archives (open items above); no installer script, no release published yet. |
+| One-command install, no runtime | 🟡 | `install.sh` (checks SHA256SUMS, installs only into `~/.sieve/bin`, never edits a shell profile or runs setup; tested against the real archives) + release workflow. No release is published yet, so the download URL returns 404 until `v0.1.0` is tagged. |
 | Model fact extraction | ✅ opt-in | ADR 0014. |
 | OS notification for broken agent config | ✅ opt-in | Config drift only. |
 | Linux Landlock + seccomp helper | 🟡 written, never run | Opt-in via `SIEVE_SANDBOX_HELPER=1`. |
 | Windows sandbox / daemon | ⬜ | Not built. |
 | Real-agent end-to-end for every adapter | ⬜ | Never run. Every adapter but Claude Code is "preview". |
 
-The v1.0 definition of done is **not met**: no installer, no real-agent verification, no benchmark result, no Linux or Windows isolation evidence.
+The v1.0 definition of done is **not met**: no published release, real-agent verification for Claude Code only (live, not yet a recorded `agent-e2e` pass), a small benchmark on one agent and model, Linux isolation evidenced on one runner image, and no Windows daemon or sandbox.

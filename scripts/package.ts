@@ -36,6 +36,10 @@ if (pluginVersion !== SIEVE_VERSION)
   throw new Error(
     `plugins/sieve/.claude-plugin/plugin.json says ${pluginVersion}, the binary says ${SIEVE_VERSION}`,
   );
+// install.sh installs the version it names by default, so it must name this one.
+const installDefault = /DEFAULT_VERSION="([^"]+)"/.exec(readFileSync("install.sh", "utf8"))?.[1];
+if (installDefault !== SIEVE_VERSION)
+  throw new Error(`install.sh installs ${installDefault} by default, the binary says ${SIEVE_VERSION}`);
 const ti = process.argv.indexOf("--tag");
 const tag = ti > 0 ? process.argv[ti + 1] : undefined;
 if (tag !== undefined && tag !== `v${SIEVE_VERSION}`)

@@ -5,6 +5,7 @@ import * as copilotCli from "@sieve/adapter-copilot-cli";
 import * as cursor from "@sieve/adapter-cursor";
 import * as geminiCli from "@sieve/adapter-gemini-cli";
 import * as opencode from "@sieve/adapter-opencode";
+import * as qwenCode from "@sieve/adapter-qwen-code";
 import {
   byteLength,
   cleanPrompt,
@@ -12,6 +13,7 @@ import {
   compareRuns,
   countTokens,
   decideFold,
+  dedupRender,
   intentTerms,
   lastUserPrompt,
   matchingLines,
@@ -21,6 +23,7 @@ import {
   previewNote,
   type ReaderRef,
   THRESHOLDS,
+  worthIt,
 } from "@sieve/core";
 import type { AgentCapabilities, HookResult, SieveEvent, SieveReply } from "@sieve/protocol";
 import type { DaemonContext } from "./context.ts";
@@ -57,6 +60,7 @@ export interface Adapter extends SessionHooks {
 export const ADAPTERS: Record<string, Adapter> = {
   [claudeCode.AGENT]: claudeCode,
   [geminiCli.AGENT]: geminiCli,
+  [qwenCode.AGENT]: qwenCode,
   [opencode.AGENT]: opencode,
   [cursor.AGENT]: cursor,
   [codex.AGENT]: codex,
@@ -523,8 +527,21 @@ function afterTool(
       if (r.kind === "summary") preface = r.preface;
     }
   }
+  // Cross-call block dedup (ADR 0027): per project, reader and epoch. Only shell, search and MCP output the
+  // reader received whole is indexed, and only an output that would otherwise pass whole is shortened.
+  // Without a reliable compaction signal, what was shown before may be gone: no dedup at all.
+  const dedupOn =
+    adapter.capabilities.compaction === "reliable" &&
+    !pst &&
+    (ev.tool.family === "shell" || ev.tool.family === "search" || ev.tool.family === "mcp");
+  const blocks = () =>
+    ctx.blocksFor(`${ref.key}|${reader.sessionId}|${reader.context}|${store.epoch(reader.sessionId)}`);
+  const seenWhole = () => {
+    if (dedupOn) bestEffort(ctx, () => blocks().add(item.id, safe.split("\n")));
+  };
   if (!replaceable) {
     note("pass", null, tokIn);
+    seenWhole();
     return;
   }
   const d = decideFold(
@@ -552,5 +569,21 @@ function afterTool(
     ctx.counters.tokensIn += tokIn;
     ctx.counters.tokensOut += tokOut(d.text);
     note("fold", d.extractor, tokOut(d.text));
-  } else note("pass", null, tokIn);
+    return;
+  }
+  if (dedupOn && !ev.output.isError) {
+    const lines = safe.split("\n");
+    const runs = bestEffort(ctx, () => blocks().find(lines)) ?? [];
+    const text = runs.length ? dedupRender(lines, runs, item.id) : "";
+    if (text && worthIt(ev.output.text.length, text.length)) {
+      reply.replaceOutput = text;
+      ctx.counters.folds++;
+      ctx.counters.tokensIn += tokIn;
+      ctx.counters.tokensOut += tokOut(text);
+      note("fold", "dedup", tokOut(text));
+      return;
+    }
+  }
+  note("pass", null, tokIn);
+  seenWhole();
 }

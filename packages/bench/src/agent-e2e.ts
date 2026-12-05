@@ -17,6 +17,7 @@ import * as cursor from "@sieve/adapter-cursor";
 import * as gemini from "@sieve/adapter-gemini-cli";
 import { type AgentSetup, applySetup, type BaseSetupOptions } from "@sieve/adapter-kit";
 import * as opencode from "@sieve/adapter-opencode";
+import * as qwen from "@sieve/adapter-qwen-code";
 import type { StatusReport } from "@sieve/protocol";
 
 /**
@@ -65,6 +66,13 @@ export const AGENTS: AgentE2E[] = [
     bin: "gemini",
     argv: (p) => ["-p", p, "--yolo"],
     options: (d) => ({ settingsFile: join(d, ".gemini", "settings.json") }),
+  },
+  {
+    agent: "qwen-code",
+    mod: qwen as never,
+    bin: "qwen",
+    argv: (p) => ["--yolo", p],
+    options: (d) => ({ settingsFile: join(d, ".qwen", "settings.json") }),
   },
   {
     agent: "opencode",
