@@ -226,4 +226,10 @@ export const PROJECT_MIGRATIONS: Migration[] = [
     db.run("ALTER TABLE folds ADD COLUMN expanded_at INTEGER");
     db.run("CREATE INDEX IF NOT EXISTS folds_expanded ON folds(extractor, kind, expanded)");
   },
+  // 9: compactions per session (an epoch also moves on /clear, so it cannot be counted from epochs).
+  (db) => {
+    // Sessions from before the count began stay NULL (unknown), so they are never reported as 0.
+    db.run("ALTER TABLE sessions ADD COLUMN compactions INTEGER DEFAULT 0");
+    db.run("UPDATE sessions SET compactions = NULL");
+  },
 ];

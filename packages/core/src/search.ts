@@ -72,15 +72,23 @@ function ranked(
   table: "chunks_fts" | "chunks_tri",
   match: string,
   titleWeight: number,
+  archiveIds?: string[],
 ): number[] {
   if (!match) return [];
   // bm25(t, wTitle, wBody): FTS5's per-column weights, i.e. BM25F field weighting.
   const order = bm25Order(table, titleWeight);
+  // A restriction to some archives goes into the candidate query: filtered afterwards, the top
+  // candidates of a large project could all come from other archives and the search found nothing.
+  const only = archiveIds
+    ? ` AND rowid IN (SELECT id FROM chunks WHERE archive_id IN (${archiveIds.map(() => "?").join(",")}))`
+    : "";
   try {
     return (
       db
-        .query(`SELECT rowid FROM ${table} WHERE ${table} MATCH ? ORDER BY ${order} LIMIT ${CANDIDATES}`)
-        .all(match) as { rowid: number }[]
+        .query(
+          `SELECT rowid FROM ${table} WHERE ${table} MATCH ?${only} ORDER BY ${order} LIMIT ${CANDIDATES}`,
+        )
+        .all(match, ...(archiveIds ?? [])) as { rowid: number }[]
     ).map((r) => r.rowid);
   } catch {
     return [];
@@ -107,7 +115,7 @@ export function search(db: Database, q: SearchQuery): SearchPage {
   const now = q.now ?? Date.now();
   const tw = q.titleWeight ?? TITLE_WEIGHT;
   const k = q.rrfK ?? RRF_K;
-  const words = ranked(db, "chunks_fts", terms.map(quote).join(" OR "), tw);
+  const words = ranked(db, "chunks_fts", terms.map(quote).join(" OR "), tw, q.archiveIds);
   const grams = ranked(
     db,
     "chunks_tri",
@@ -116,6 +124,7 @@ export function search(db: Database, q: SearchQuery): SearchPage {
       .map(quote)
       .join(" OR "),
     tw,
+    q.archiveIds,
   );
   const rrf = new Map<number, number>();
   for (const list of [words, grams]) {

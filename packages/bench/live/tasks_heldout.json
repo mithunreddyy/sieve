@@ -14,5 +14,29 @@
   "deps": {
     "prompt": "In deps.json find the package that has a GPL-3.0 license. Then find which file under src imports it. Reply with only that file path.",
     "check": ["src/billing/invoice.ts"]
+  },
+  "pytest_traceback": {
+    "prompt": "Run ./pytest.sh, inspect both failures, fix the quota overflow bug in src/quota.ts, re-run ./pytest.sh, and reply with the passing count and remaining failing test name.",
+    "check": ["219", "test_audit_retention"]
+  },
+  "api_outlier": {
+    "prompt": "Run ./events.sh to find the 503 outlier tenant_id, then look up that tenant's burst value in config/tenants.json. Reply with only that integer burst value.",
+    "check": ["420"]
+  },
+  "lint_cascade": {
+    "prompt": "Run ./lint.sh and find the two distinct non-warning fatal lint rules affecting src/auth/verify.ts. Reply with both rule names.",
+    "check": ["no-undef-session", "unreachable-fallback"]
+  },
+  "refactor_symbol": {
+    "prompt": "Inspect src/engine/rate_limiter.ts, fix checkBurstLimit so windowSeconds is 60 instead of 30, run ./unit.sh, and reply with only OK_LIMITER_60.",
+    "check": ["OK_LIMITER_60"]
+  },
+  "multi_log_chain": {
+    "prompt": "In edge.log find the HTTP 402 request's trace_id, map trace_id to acct_id in auth.log, then find the invoice_id in settlement.log. Reply with only invoice_id.",
+    "check": ["inv-98412"]
+  },
+  "migration_rollback": {
+    "prompt": "Run ./migrate.sh, find the failing constraint flag it needs, fix config/migrations.toml so ./migrate.sh succeeds, re-run ./migrate.sh, and reply with the applied step count.",
+    "check": ["285"]
   }
 }

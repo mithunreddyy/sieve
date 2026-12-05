@@ -1,0 +1,94 @@
+{
+  "incident_compaction": {
+    "description": "30+ turn incident triage across noisy logs, >18KB TypeScript modules, test verification, explicit /compact boundary, and post-compaction cross-phase synthesis.",
+    "phases": [
+      {
+        "name": "p1_log_triage",
+        "prompt": "Read or inspect mesh.log, events.json, and workers.csv to record the HTTP 503 trace_id, the anomaly fault_code, and the degraded shard_id. Briefly list those three values."
+      },
+      {
+        "name": "p2_read_scheduler",
+        "prompt": "Inspect src/engine/scheduler.ts (search for dispatchBatch) and check why batch concurrency throttles to 1 instead of 8. Summarize the bug in one sentence without editing yet."
+      },
+      {
+        "name": "p3_fix_scheduler",
+        "prompt": "Edit src/engine/scheduler.ts to set maxConcurrent = 8 in dispatchBatch, then run ./verify_part1.sh to confirm phase 1 passes."
+      },
+      {
+        "name": "p4_audit_build",
+        "prompt": "Check audit_trail.log for the failing eu region node_id, and run ./build_stage.sh to inspect compiler warnings before continuing."
+      },
+      {
+        "name": "p5_compact",
+        "compact": true,
+        "prompt": "/compact Keep technical identifiers, modified files, errors, and findings from earlier phases."
+      },
+      {
+        "name": "p6_fix_limiter",
+        "prompt": "Inspect src/engine/limiter.ts around applyShardBurst and change burstMultiplier from 1 to 4. Confirm the file edits cleanly."
+      },
+      {
+        "name": "p7_config_timeout",
+        "prompt": "Update config/timeout.toml so drain_ms is 2500 instead of 500."
+      },
+      {
+        "name": "p8_verify_all",
+        "prompt": "Run ./verify_all.sh and confirm the full check suite succeeds."
+      },
+      {
+        "name": "p9_final_synthesis",
+        "prompt": "Without re-reading earlier Phase 1 logs unless needed from Sieve, reply with ONLY one JSON object on a single line containing exact keys trace_id, fault_code, shard_id, node_id, and suite_status."
+      }
+    ],
+    "check": ["tr-881922", "ERR_POOL_DRN", "shard-09", "eu-west-3b", "ALL_240_CHECKS_PASSED"]
+  },
+  "monorepo_migration": {
+    "description": "30+ turn monorepo dependency & storage migration with large AST files, linter cascades, mid-session /compact, and post-compaction recall.",
+    "phases": [
+      {
+        "name": "p1_audit_lock",
+        "prompt": "Inspect packages.lock.json and deprecations.log to find the deprecated package+version string, the blocked table name, and the migration error code MIG_CHK_*."
+      },
+      {
+        "name": "p2_inspect_router",
+        "prompt": "Inspect src/core/router.ts around routeVersionHeader and identify why legacyV1 defaults to true."
+      },
+      {
+        "name": "p3_fix_router",
+        "prompt": "Edit src/core/router.ts so legacyV1 is false, then run ./check_stage.sh."
+      },
+      {
+        "name": "p4_schema_audit",
+        "prompt": "Search schema_audit.log for the missing tenant composite index name idx_*, and list it clearly."
+      },
+      {
+        "name": "p5_compact",
+        "compact": true,
+        "prompt": "/compact Preserve package versions, table names, index names, error codes, and file changes."
+      },
+      {
+        "name": "p6_fix_storage",
+        "prompt": "Inspect src/core/storage.ts around enforceStrictMigration and set strictMode = true."
+      },
+      {
+        "name": "p7_update_config",
+        "prompt": "Update config/migration.json so batchSize is 500 instead of 50."
+      },
+      {
+        "name": "p8_check_all",
+        "prompt": "Run ./check_all.sh and verify all checks pass cleanly."
+      },
+      {
+        "name": "p9_final_report",
+        "prompt": "Reply with ONLY one JSON object containing exact keys package, table, error_code, index_name, and migration_status from your investigation across the session."
+      }
+    ],
+    "check": [
+      "vault-core@4.12.0",
+      "ledger_entries_v2",
+      "MIG_CHK_77",
+      "idx_ledger_tenant",
+      "MIGRATION_180_GREEN"
+    ]
+  }
+}

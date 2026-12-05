@@ -11,3 +11,7 @@ prompt.md
 docs/
 .vscode
 
+
+# Promo render intermediates (regenerate with render.py / audio.py)
+assets/promo/build/
+assets/promo/long/build/

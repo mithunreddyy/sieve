@@ -293,6 +293,42 @@ describe("spelling and filters", () => {
     ]);
     expect(search(s.db, { query: "marker", archiveIds: [] }).total).toBe(0);
   });
+  test("archiveIds finds its archive even when other archives fill the top candidates (sieve_batch)", () => {
+    const s = store();
+    for (let i = 0; i < 80; i++) {
+      const o = s.put(`script script script runs number ${i}`, {
+        worktree: "/w",
+        sourceKind: "tool",
+        source: `o${i}`,
+      });
+      s.index(o.id);
+    }
+    const pkg = s.put('{ "scripts": { "bench": "bun packages/bench/src/main.ts" }, "name": "mono" }', {
+      worktree: "/w",
+      sourceKind: "run",
+      source: "shell: cat package.json",
+    });
+    s.index(pkg.id);
+    const hits = search(s.db, { query: "which script runs the benchmark", archiveIds: [pkg.id] }).hits;
+    expect(hits.map((h) => h.archiveId)).toEqual([pkg.id]);
+  });
+  test("sessions from before compactions were counted are unknown, never 0", () => {
+    const file = join(tmp(), "pre9.db");
+    const v8 = openDatabase(file, PROJECT_MIGRATIONS.slice(0, 8)); // up to, not including, "9: compactions"
+    v8.run(
+      "INSERT INTO sessions (id, agent, worktree, started_at, last_seen_at) VALUES ('old', 'claude-code', '/w', 0, 0)",
+    );
+    v8.close();
+    const db = openDatabase(file, PROJECT_MIGRATIONS);
+    db.run(
+      "INSERT INTO sessions (id, agent, worktree, started_at, last_seen_at) VALUES ('new', 'claude-code', '/w', 1, 1)",
+    );
+    const rows = db.query("SELECT id, compactions FROM sessions ORDER BY id").all();
+    expect(rows).toEqual([
+      { id: "new", compactions: 0 },
+      { id: "old", compactions: null },
+    ]);
+  });
   test("a version-1 database upgrades and backfills the vocabulary", () => {
     const dir = tmp();
     const file = join(dir, "old.db");

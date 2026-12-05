@@ -236,13 +236,20 @@ export function logTool(
 
   if (ev.tool.server === "sieve" && name.endsWith("sieve_index")) {
     const what = str(input.path) ?? str(input.title) ?? "content";
-    log.append(reader.sessionId, { ...base, kind: "index", summary: `indexed ${what}` });
+    const idMatch = /\b(s_[a-z2-7]+)\b/.exec(ev.output.text);
+    log.append(reader.sessionId, {
+      ...base,
+      kind: "index",
+      summary: `indexed ${what}`,
+      ...(idMatch ? { detailId: idMatch[1] } : {}),
+    });
     return;
   }
 
   // Commands: the agent's shell tool, or Sieve's own sieve_run with a shell language.
   let command: string | undefined;
   let failed = false;
+  let runArchiveId: string | null = null;
   if (ev.tool.family === "shell") {
     command = str(input.command);
     if (
@@ -254,10 +261,23 @@ export function logTool(
     const lang = str(input.language) ?? "";
     if (/^(shell|sh|bash|zsh)$/.test(lang)) command = str(input.code);
     failed = runReceiptFailed(ev.output.text);
+    runArchiveId = /\b(s_[a-z2-7]+)\b/.exec(ev.output.text)?.[1] ?? null;
   }
   if (!command) return;
-  const key = commandKey(command);
-  log.append(reader.sessionId, { ...base, kind: "command", summary: key, key });
+  const key = commandLabel(command);
+  const cmdKey = commandKey(command);
+  const cmdDetailId =
+    runArchiveId ??
+    (ev.tool.server !== "sieve" && ev.output.text.length >= THRESHOLDS.passBelow
+      ? archiveId(ev.output.text)
+      : null);
+  log.append(reader.sessionId, {
+    ...base,
+    kind: "command",
+    summary: cmdKey,
+    key: cmdKey,
+    ...(cmdDetailId ? { detailId: cmdDetailId } : {}),
+  });
   if (!failed) return;
   const { lines, total } = errorLines(ev.output.text, 1);
   const first = lines[0] ?? (ev.output.isError ? "the tool reported an error" : "failed");
@@ -271,7 +291,7 @@ export function logTool(
       worktree: ref.worktree,
       agent,
       sourceKind: "tool",
-      source: `${name}: ${key.slice(0, 200)}`,
+      source: `${name}: ${cmdKey.slice(0, 200)}`,
       at,
     });
     if (item.isNew) ctx.indexLater(store, item.id);
@@ -281,8 +301,8 @@ export function logTool(
   log.append(reader.sessionId, {
     ...base,
     kind: "error",
-    summary: `${commandLabel(command)}: ${first}${more}`,
-    key,
+    summary: `${key}: ${first}${more}`,
+    key: cmdKey,
     detailId,
   });
 }

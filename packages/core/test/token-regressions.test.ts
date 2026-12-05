@@ -3,6 +3,7 @@ import { loadFixtures, readFixture } from "../fixtures/index.ts";
 import { crushArray } from "../src/extract/crush.ts";
 import {
   archiveId,
+  buildStateBlock,
   calibrateExtractorPolicies,
   conformalQuantile,
   countLines,
@@ -11,6 +12,7 @@ import {
   loadConfig,
   mergeCalibratedScales,
   runExtractors,
+  STATE_BLOCK_BYTES,
   TOKENIZER,
   upsertExtractBudgetScalesToml,
   wilsonBound,
@@ -259,5 +261,71 @@ describe("crushArray boundary and safety regressions", () => {
       expect(Buffer.byteLength(compactScaled.text)).toBeLessThanOrEqual(2000);
     }
     expect(loadConfig("/tmp/definitely-absent-sieve-config.toml").extract.budget_scales).toEqual({});
+  });
+
+  test("repeats preserves exact line ordering of unfolded code snippets and buildStateBlock retains archive pointers", () => {
+    const compound = [
+      ...Array.from({ length: 120 }, (_, i) => `PASS case_${i} ok`),
+      "---",
+      "export const A = 1;",
+      "export const B = 2;",
+      "---",
+      "end_marker",
+    ].join("\n");
+    const ex = runExtractors({
+      text: compound,
+      isError: false,
+      budget: 8192,
+      command: "./test.sh; cat a.ts",
+    })!;
+    expect(ex.extractor).toBe("repeats");
+    const idxA = ex.body.indexOf("export const A = 1;");
+    const idxB = ex.body.indexOf("export const B = 2;");
+    const idxEnd = ex.body.indexOf("end_marker");
+    expect(idxA).toBeGreaterThan(0);
+    expect(idxB).toBeGreaterThan(idxA);
+    expect(idxEnd).toBeGreaterThan(idxB);
+
+    const state = buildStateBlock({
+      uptoSeq: 3,
+      goal: {
+        seq: 1,
+        kind: "prompt",
+        context: "main",
+        summary: "fix settlement timeout",
+        key: "request",
+        files: [],
+        detailId: null,
+        createdAt: 1,
+      },
+      rows: [
+        {
+          seq: 2,
+          kind: "command",
+          context: "main",
+          summary: "cat mesh.log",
+          key: "cat mesh.log",
+          files: [],
+          detailId: "s_mesh123",
+          createdAt: 2,
+        },
+        {
+          seq: 3,
+          kind: "index",
+          context: "main",
+          summary: "indexed events.json",
+          key: null,
+          files: [],
+          detailId: "s_evts456",
+          createdAt: 3,
+        },
+      ],
+      decisions: [],
+      sessionId: "s-long",
+    });
+    expect(Buffer.byteLength(state)).toBeLessThanOrEqual(STATE_BLOCK_BYTES);
+    expect(state).toContain("archived evidence");
+    expect(state).toContain("s_mesh123");
+    expect(state).toContain("s_evts456");
   });
 });

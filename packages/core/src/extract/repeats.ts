@@ -95,24 +95,36 @@ export const repeats: Extractor = {
   extract({ text, intent }) {
     const ls = lines(text);
     const groups = group(ls);
+    const repeatOf = new Map<number, Group>();
+    const rareTpl = new Set<string>();
+    let folded = 0;
+    let templates = 0;
+    for (const g of groups) {
+      if (g.count < REPEAT) {
+        rareTpl.add(g.tpl);
+      } else {
+        folded += g.count;
+        templates++;
+        repeatOf.set(g.first, g);
+      }
+    }
     const out: string[] = [
       `${plural(ls.filter((l) => l.trim()).length, "line")} in ${plural(groups.length, "template")}:`,
     ];
-    let folded = 0;
-    let templates = 0;
-    // In the order each template first appears, so the receipt reads like the output.
-    for (const g of groups) {
-      if (g.count < REPEAT) {
-        for (let i = g.first; i <= g.last; i++)
-          if (template(ls[i]!) === g.tpl) out.push(`L${i + 1}: ${ls[i]}`);
+    // Walk lines in original order so unfolded blocks (< REPEAT) stay verbatim without reordering.
+    for (let i = 0; i < ls.length; i++) {
+      const rep = repeatOf.get(i);
+      if (rep) {
+        out.push(`${rep.count}× ${rep.tpl}   (L${rep.first + 1}–L${rep.last + 1})`);
+        for (const ei of rep.errors.slice(0, MAX_ERRORS)) out.push(`    error L${ei + 1}: ${ls[ei]}`);
+        if (rep.errors.length > MAX_ERRORS)
+          out.push(
+            `    … ${rep.errors.length - MAX_ERRORS} more error lines in this template (in the archive)`,
+          );
         continue;
       }
-      folded += g.count;
-      templates++;
-      out.push(`${g.count}× ${g.tpl}   (L${g.first + 1}–L${g.last + 1})`);
-      for (const i of g.errors.slice(0, MAX_ERRORS)) out.push(`    error L${i + 1}: ${ls[i]}`);
-      if (g.errors.length > MAX_ERRORS)
-        out.push(`    … ${g.errors.length - MAX_ERRORS} more error lines in this template (in the archive)`);
+      const line = ls[i]!;
+      if (line.trim() && rareTpl.has(template(line))) out.push(`L${i + 1}: ${line}`);
     }
     const asked = intentLines(ls, intent);
     if (asked.length) out.push("lines matching the intent:", ...asked.map((i) => `L${i + 1}: ${ls[i]}`));

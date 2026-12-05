@@ -439,6 +439,40 @@ export class ProjectStore {
     return this.epoch(sessionId);
   }
 
+  /** A compaction really happened in this session (counted once, by the pipeline). */
+  countCompaction(sessionId: string): void {
+    this.db.run("UPDATE sessions SET compactions = COALESCE(compactions, 0) + 1 WHERE id = ?", [sessionId]);
+  }
+
+  /**
+   * Per agent, for sessions whose compactions are counted (those started since the count began):
+   * sessions, prompts (from the session log) and compactions; `untracked` older sessions.
+   */
+  agentActivity(): Array<{
+    agent: string;
+    sessions: number;
+    prompts: number;
+    compactions: number;
+    untracked: number;
+  }> {
+    return this.db
+      .query(
+        `SELECT s.agent,
+           SUM(s.compactions IS NOT NULL) AS sessions, SUM(s.compactions IS NULL) AS untracked,
+           COALESCE(SUM(s.compactions), 0) AS compactions,
+           COALESCE(SUM(CASE WHEN s.compactions IS NULL THEN 0 ELSE
+             (SELECT COUNT(*) FROM session_log l WHERE l.session_id = s.id AND l.kind = 'prompt') END), 0) AS prompts
+         FROM sessions s GROUP BY s.agent ORDER BY sessions DESC`,
+      )
+      .all() as Array<{
+      agent: string;
+      sessions: number;
+      prompts: number;
+      compactions: number;
+      untracked: number;
+    }>;
+  }
+
   /** When the session's current epoch began (0: the session start). */
   epochAt(sessionId: string): number {
     const r = this.db.query("SELECT epoch_at FROM sessions WHERE id = ?").get(sessionId) as {

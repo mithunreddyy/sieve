@@ -205,6 +205,39 @@ describe("gap filling", () => {
   });
 });
 
+describe("compactions in sieve_stats", () => {
+  test("one compaction counts once per agent signal; /clear and an unconfirmed auto signal do not count", async () => {
+    const as = (name: string, caps: Partial<typeof claudeCode.capabilities>) => {
+      ADAPTERS[name] = { ...claudeCode, capabilities: { ...claudeCode.capabilities, ...caps } };
+    };
+    as("withstart", { compactStart: true }); // PreCompact then SessionStart(compact): count the start
+    as("preonly", { compactStart: false }); // no start after compacting: count PreCompact
+    as("manualonly", { compactStart: false, compaction: "manual-only" }); // an auto signal proves nothing
+    const ev = (agent: string, sid: string, event: string, extra: Record<string, unknown> = {}) =>
+      handleHook(daemon.ctx, agent, event, { session_id: sid, cwd: repo, hook_event_name: event, ...extra });
+    ev("withstart", "W1", "SessionStart", { source: "startup" });
+    ev("withstart", "W1", "UserPromptSubmit", { prompt: "first task" });
+    ev("withstart", "W1", "UserPromptSubmit", { prompt: "second task" });
+    for (let i = 0; i < 2; i++) {
+      ev("withstart", "W1", "PreCompact", { trigger: "auto" });
+      ev("withstart", "W1", "SessionStart", { source: "compact" });
+    }
+    ev("withstart", "W1", "SessionStart", { source: "clear" });
+    ev("preonly", "P1", "UserPromptSubmit", { prompt: "go" });
+    ev("preonly", "P1", "PreCompact", { trigger: "auto" });
+    ev("manualonly", "M1", "UserPromptSubmit", { prompt: "go" });
+    ev("manualonly", "M1", "PreCompact", { trigger: "auto" });
+    ev("manualonly", "M1", "PreCompact", { trigger: "manual" });
+    const text = (await tool("sieve_stats", {})).content;
+    expect(text).toContain("Sessions withstart: 1 session, 2 prompts, 2 compactions.");
+    expect(text).toContain("Sessions preonly: 1 session, 1 prompt, 1 compaction.");
+    expect(text).toContain(
+      "Sessions manualonly: 1 session, 1 prompt, 1 compaction (manual ones only: this agent's automatic signal does not prove a compaction).",
+    );
+    for (const a of ["withstart", "preonly", "manualonly"]) delete ADAPTERS[a];
+  });
+});
+
 describe("robustness", () => {
   test("a todo list longer than a row holds stays valid: whole items only", async () => {
     const todos = Array.from({ length: 60 }, (_, i) => ({

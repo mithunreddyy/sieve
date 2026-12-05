@@ -14,6 +14,7 @@ import type { DaemonContext } from "./context.ts";
 import { guardMcp } from "./guard.ts";
 import { execute, type Jobs, type RunRequest, renderRun, type SandboxContext } from "./jobs.ts";
 import { recallTool, rememberTool } from "./memory.ts";
+import { ADAPTERS } from "./pipeline.ts";
 import { readTool } from "./reads.ts";
 import { resumeTool } from "./session.ts";
 import { FetchError, fetchPage, pageText } from "./webfetch.ts";
@@ -553,6 +554,16 @@ export async function callTool(
             `Expansion tax (sieve_get re-fetches): ${formatInt(exp.expanded)} of ${formatInt(exp.folds)} folded result(s) (${pct}%, 95% conformal upper bound ${ubPct}%)${hot ? `; top: ${hot.extractor} (${hot.expanded}/${hot.folds})` : ""}.`,
           );
         }
+      }
+      // Counts only: nothing local can say what a session would have needed without Sieve.
+      for (const a of store.agentActivity()) {
+        if (!a.sessions) continue; // only sessions from before the count began: nothing honest to say
+        const manual = ADAPTERS[a.agent]?.capabilities.compaction === "manual-only";
+        lines.push(
+          `Sessions ${a.agent}: ${plural(a.sessions, "session")}, ${plural(a.prompts, "prompt")}, ${plural(a.compactions, "compaction")}${
+            manual ? " (manual ones only: this agent's automatic signal does not prove a compaction)" : ""
+          }${a.untracked ? `; ${plural(a.untracked, "earlier session")} not counted` : ""}.`,
+        );
       }
       for (const a of ctx.health.agents()) {
         lines.push(

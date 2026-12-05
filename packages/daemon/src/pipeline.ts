@@ -145,6 +145,8 @@ export function handleHook(ctx: DaemonContext, agent: string, eventName: string,
       if (ev.source === "clear") bestEffort(ctx, () => store.log.markCleared(sid));
       if (ev.source === "compact") {
         ctx.compactUnconfirmed.delete(sid); // the compaction really happened
+        // Agents that confirm a compaction this way are counted here, not at compact.before.
+        if (caps.compactStart) bestEffort(ctx, () => store.countCompaction(sid));
         deliverState("session.start");
       }
       // Without a compaction hook, a resumed session gets its state rebuilt from the log.
@@ -177,6 +179,7 @@ export function handleHook(ctx: DaemonContext, agent: string, eventName: string,
       // (Gemini CLI fires PreCompress on every turn): only a manual one is a known reset there.
       if (caps.compaction === "manual-only" && ev.trigger === "auto") break;
       newEpoch(ctx, store, reader);
+      if (!caps.compactStart) bestEffort(ctx, () => store.countCompaction(sid));
       if (caps.compactStart) ctx.compactUnconfirmed.add(sid);
       // Deliver now if this event carries context; otherwise wait for session.start(compact),
       // which clears the flag, or the next prompt, for agents that send no such start.

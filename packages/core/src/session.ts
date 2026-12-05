@@ -429,6 +429,22 @@ export function buildStateBlock(s: StateInput): string {
     ]);
   if (terms.length) sections.push({ lines: [listLine("search terms (sieve_search): ", terms)] });
 
+  const errIds = new Set(errors.map((e) => e.detailId).filter((x): x is string => !!x));
+  const seenArchive = new Set<string>();
+  const evidence: string[] = [];
+  for (let i = s.rows.length - 1; i >= 0 && evidence.length < 4; i--) {
+    const r = s.rows[i]!;
+    if ((r.kind !== "command" && r.kind !== "index") || !r.detailId) continue;
+    if (errIds.has(r.detailId) || seenArchive.has(r.detailId)) continue;
+    seenArchive.add(r.detailId);
+    evidence.push(rowLine(`- #${r.seq} ${r.summary} -> `, r.detailId, r.seq, "an archived output"));
+  }
+  if (evidence.length)
+    sections.push({
+      header: "archived evidence (expand via sieve_get or search via sieve_search):",
+      lines: evidence,
+    });
+
   const head = `[sieve state] from the session log, rows up to #${s.uptoSeq}. Any row in full: sieve_resume {"seq":N}`;
   const out: string[] = [head];
   let used = byteLength(head) + 1;
