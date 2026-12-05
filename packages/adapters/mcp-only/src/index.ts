@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -61,12 +61,29 @@ const SPECS: Spec[] = [
   },
 ];
 
+/** A path's target, so a symlink to the binary (e.g. ~/.local/bin/sieve) matches the binary itself. */
+const real = (p: unknown) => {
+  try {
+    return typeof p === "string" ? realpathSync(p) : p;
+  } catch {
+    return p;
+  }
+};
+
+/** Same entry, with each command compared by the file it runs rather than by how it is spelled. */
+const sameEntry = (have: unknown, want: Record<string, unknown>) =>
+  !!have &&
+  typeof have === "object" &&
+  canonical({ ...have, command: real((have as { command?: unknown }).command) }) ===
+    canonical({ ...want, command: real(want.command) });
+
 function make(spec: Spec): AgentSetup<McpOnlyOptions> {
   const path = (o: McpOnlyOptions) => o.settingsFile ?? spec.file(o.home ?? homedir());
   return {
     agent: spec.agent,
     support: "preview",
     detect: (home = homedir()) => spec.detect(home),
+    mcpOnly: true,
     after: `Sieve is connected through MCP only: no hooks, so nothing is shortened automatically. Add this to ${spec.agent}'s own rules or instructions yourself (Sieve does not edit them):\n\n${INSTRUCTION_SNIPPET}`,
     plan(o, remove = false): FileChange[] {
       const file = path(o);
@@ -75,8 +92,7 @@ function make(spec: Spec): AgentSetup<McpOnlyOptions> {
       const loose = readJsonc(file);
       if (!loose.strict) {
         const have = (loose.value[spec.key] as Record<string, unknown> | undefined)?.[NAME];
-        if (remove ? have === undefined : have !== undefined && canonical(have) === canonical(spec.entry(o)))
-          return [];
+        if (remove ? have === undefined : have !== undefined && sameEntry(have, spec.entry(o))) return [];
         const why = `${file} has comments or trailing commas, so Sieve will not rewrite it (they would be lost).`;
         const block = JSON.stringify({ [spec.key]: { [NAME]: spec.entry(o) } }, null, 2);
         throw new Error(

@@ -56,6 +56,8 @@ export interface AgentSetup<O extends BaseSetupOptions = BaseSetupOptions> {
   plan(opts: O, remove?: boolean): FileChange[];
   /** A step only the user can do, printed after setup (e.g. trusting hooks inside the agent). */
   after?: string;
+  /** Reached through MCP only: the agent sends no hooks, so none are expected to fire. */
+  mcpOnly?: boolean;
   /** Problems with the current config; empty means it points at Sieve. */
   verify(opts: O): string[];
 }

@@ -108,11 +108,12 @@ const SETUPS: AgentSetup[] = [
 ];
 
 /** Installed agents and what is wrong with their config (empty: points at Sieve). */
-function setupChecks(): Array<{ agent: string; support: string; problems: string[] }> {
+function setupChecks(): Array<{ agent: string; support: string; mcpOnly: boolean; problems: string[] }> {
   const opts = { shimPath: shimPath(), sievePath: sieveInvocation().path };
   return SETUPS.filter((a) => a.detect()).map((a) => ({
     agent: a.agent,
     support: a.support,
+    mcpOnly: a.mcpOnly === true,
     problems: a.verify(opts),
   }));
 }
@@ -267,6 +268,7 @@ async function doctor(): Promise<number> {
       );
       for (const ch of setupChecks()) {
         const a = s.agents.find((x) => x.agent === ch.agent);
+        if (ch.mcpOnly) continue; // no hooks to fire: its config check below is the whole story
         if (ch.problems.length && !a) continue; // installed, never set up: reported below
         check(
           !!a && Date.now() - (a.lastHookAt ?? 0) < 86_400_000,

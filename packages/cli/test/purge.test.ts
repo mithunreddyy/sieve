@@ -224,6 +224,24 @@ describe("status and doctor say what the data policy is", () => {
     expect(r.out).toContain("archive: kept until you run sieve purge (retention off)");
     expect(r.out).toContain("fetch: off: sieve_index does not fetch web pages");
   });
+  test("an MCP-only agent (Zed) is not expected to fire hooks", async () => {
+    const p = project();
+    const fakeHome = mkdtempSync("/tmp/sv-hm-");
+    dirs.push(fakeHome);
+    mkdirSync(join(fakeHome, ".config", "zed"), { recursive: true });
+    const zed = { context_servers: { sieve: { command: "/bin/sh", args: ["mcp"], env: {} } } };
+    writeFileSync(join(fakeHome, ".config", "zed", "settings.json"), JSON.stringify(zed));
+    const run = Bun.spawn(["bun", MAIN, "doctor"], {
+      cwd: p.repo,
+      env: { ...process.env, SIEVE_HOME: p.home, HOME: fakeHome },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const out = await new Response(run.stdout).text();
+    await run.exited;
+    expect(out).toContain("zed config points at Sieve");
+    expect(out).not.toContain("zed hooks fired");
+  });
   test("when on, they say so, with the period and the hosts", async () => {
     const p = project();
     writeFileSync(

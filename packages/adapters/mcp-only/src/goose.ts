@@ -160,6 +160,7 @@ export function gooseSpec(snippet: string): AgentSetup<McpOnlyOptions> {
   return {
     agent: "goose",
     support: "preview",
+    mcpOnly: true,
     detect: (home = homedir()) => existsSync(join(home, ".config", "goose")) || !!Bun.which("goose"),
     after: `Sieve is connected to Goose through MCP only: no hooks, so nothing is shortened automatically. Add this to ~/.config/goose/.goosehints or your project's .goosehints yourself (Sieve does not edit them):\n\n${snippet}`,
     plan: planGoose,

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { applySetup } from "@sieve/adapter-kit";
-import { INSTRUCTION_SNIPPET, kiroSetup, zedSetup } from "../src/index.ts";
+import { gooseSetup, INSTRUCTION_SNIPPET, kiroSetup, zedSetup } from "../src/index.ts";
 
 const home = () => mkdtempSync("/tmp/sv-mcp-");
 const opts = (h: string) => ({
@@ -80,6 +80,25 @@ describe("MCP-only agents", () => {
     writeFileSync(f, '{ "theme": "One", } // trailing comma only\n');
     expect(zedSetup.plan(opts(h), true)).toEqual([]); // already removed
     expect(() => zedSetup.plan(opts(h))).toThrow("comments or trailing commas");
+  });
+
+  test("a commented file whose command is a symlink to this binary counts as set up", () => {
+    const h = home();
+    mkdirSync(join(h, ".config", "zed"), { recursive: true });
+    const real = join(h, "sieve");
+    writeFileSync(real, "");
+    symlinkSync(real, join(h, "link-to-sieve"));
+    const entry = `{ "command": "${join(h, "link-to-sieve")}", "args": ["mcp"], "env": {} }`;
+    writeFileSync(
+      join(h, ".config", "zed", "settings.json"),
+      `// mine\n{ "context_servers": { "sieve": ${entry} } }\n`,
+    );
+    expect(zedSetup.plan({ ...opts(h), sievePath: real })).toEqual([]);
+    expect(() => zedSetup.plan({ ...opts(h), sievePath: "/x/other" })).toThrow("by hand"); // a different binary still differs
+  });
+
+  test("MCP-only agents say so, so doctor does not wait for hooks they never send", () => {
+    expect([zedSetup, kiroSetup, gooseSetup].map((a) => a.mcpOnly)).toEqual([true, true, true]);
   });
 
   test("verify reports a missing entry and a missing binary; the snippet is offered, never written", () => {
