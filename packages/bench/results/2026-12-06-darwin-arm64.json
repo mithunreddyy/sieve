@@ -1,0 +1,1579 @@
+{
+  "schema": 1,
+  "date": "2026-12-06",
+  "runs": 3,
+  "run_ms": 234279,
+  "quality_misses": ["f-read-big-source"],
+  "errors": 0,
+  "env": {
+    "bun": "1.4.4",
+    "os": "Darwin 27.2.0",
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M4 Pro",
+    "cores": 12,
+    "ram_gb": 24
+  },
+  "fixtures": {
+    "vitest/verbose-two-failures.txt": {
+      "sha256": "f5ad9637ef86589f034da3fb22924ab6fa5cb4d722b334cd250d77ce4fd056f8",
+      "bytes": 11320
+    },
+    "tsc/many-duplicates.txt": {
+      "sha256": "783a428c12e53f5da4c290794d47b9b522d1f3414afeed505565436beeed33a1",
+      "bytes": 3914
+    },
+    "logs/npm-silly.txt": {
+      "sha256": "79eb53ddc1c33843f67da9f5fa8652acd05600abd621b86ba7df5194077c82b3",
+      "bytes": 38124
+    },
+    "git/log.txt": {
+      "sha256": "d41faf513501be684f3cd25139a845315c4ec9dc67fe0632656e705974d67202",
+      "bytes": 30845
+    },
+    "json/github-issues.txt": {
+      "sha256": "fd5f3d63569d33bf8cd189c9073d30fd087c605790392b50d03e8e7c84c25984",
+      "bytes": 154047
+    },
+    "html/node-path-docs.txt": {
+      "sha256": "965930984be1510faa109d592ec3edd1e08245fcf995b1a992260499c82d7611",
+      "bytes": 101125
+    },
+    "git/log-stat.txt": {
+      "sha256": "7bad81528e15e73f3407b944377cdb37f15ac4c6d55976ce2cb4d9d2d5f40ff6",
+      "bytes": 35554
+    },
+    "eslint/stylish-repeated.txt": {
+      "sha256": "3a8181e30dcb0c77006b60f55a33311721eb58031679e2662be24576fd3cadea",
+      "bytes": 4913
+    }
+  },
+  "results": [
+    {
+      "group": "a-sandbox",
+      "id": "a-vitest-failures",
+      "title": "Vitest verbose run (two failures preserved)",
+      "inputs": ["vitest/verbose-two-failures.txt"],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 11320,
+          "mean": 11320,
+          "sigma": 0,
+          "min": 11320,
+          "max": 11320,
+          "samples": [11320, 11320, 11320]
+        },
+        "sieve_run_bytes": {
+          "n": 3,
+          "median": 1113,
+          "mean": 1113,
+          "sigma": 0,
+          "min": 1113,
+          "max": 1113,
+          "samples": [1113, 1113, 1113]
+        },
+        "hook_bytes": {
+          "n": 3,
+          "median": 2976,
+          "mean": 2976,
+          "sigma": 0,
+          "min": 2976,
+          "max": 2976,
+          "samples": [2976, 2976, 2976]
+        },
+        "raw_tokens": {
+          "n": 3,
+          "median": 4003,
+          "mean": 4003,
+          "sigma": 0,
+          "min": 4003,
+          "max": 4003,
+          "samples": [4003, 4003, 4003]
+        },
+        "hook_tokens": {
+          "n": 3,
+          "median": 1091,
+          "mean": 1091,
+          "sigma": 0,
+          "min": 1091,
+          "max": 1091,
+          "samples": [1091, 1091, 1091]
+        },
+        "exec_ms": {
+          "n": 3,
+          "median": 1484.5,
+          "mean": 1489.75,
+          "sigma": 11.56,
+          "min": 1481.75,
+          "max": 1503,
+          "samples": [1481.75, 1503, 1484.5]
+        },
+        "hook_ms": {
+          "n": 3,
+          "median": 17.19,
+          "mean": 17.68,
+          "sigma": 0.88,
+          "min": 17.16,
+          "max": 18.7,
+          "samples": [18.7, 17.16, 17.19]
+        }
+      }
+    },
+    {
+      "group": "a-sandbox",
+      "id": "a-tsc-duplicates",
+      "title": "TypeScript tsc --noEmit repeated diagnostics",
+      "inputs": ["tsc/many-duplicates.txt"],
+      "synthetic": false,
+      "ok": true,
+      "note": "hook passed below threshold",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 3914,
+          "mean": 3914,
+          "sigma": 0,
+          "min": 3914,
+          "max": 3914,
+          "samples": [3914, 3914, 3914]
+        },
+        "sieve_run_bytes": {
+          "n": 3,
+          "median": 1047,
+          "mean": 1047,
+          "sigma": 0,
+          "min": 1047,
+          "max": 1047,
+          "samples": [1047, 1047, 1047]
+        },
+        "hook_bytes": {
+          "n": 3,
+          "median": 3914,
+          "mean": 3914,
+          "sigma": 0,
+          "min": 3914,
+          "max": 3914,
+          "samples": [3914, 3914, 3914]
+        },
+        "raw_tokens": {
+          "n": 3,
+          "median": 1095,
+          "mean": 1095,
+          "sigma": 0,
+          "min": 1095,
+          "max": 1095,
+          "samples": [1095, 1095, 1095]
+        },
+        "hook_tokens": {
+          "n": 3,
+          "median": 1095,
+          "mean": 1095,
+          "sigma": 0,
+          "min": 1095,
+          "max": 1095,
+          "samples": [1095, 1095, 1095]
+        },
+        "exec_ms": {
+          "n": 3,
+          "median": 1486.8,
+          "mean": 1486.93,
+          "sigma": 24.34,
+          "min": 1462.65,
+          "max": 1511.33,
+          "samples": [1462.65, 1486.8, 1511.33]
+        },
+        "hook_ms": {
+          "n": 3,
+          "median": 8.47,
+          "mean": 8.69,
+          "sigma": 1.7,
+          "min": 7.12,
+          "max": 10.49,
+          "samples": [7.12, 8.47, 10.49]
+        }
+      }
+    },
+    {
+      "group": "a-sandbox",
+      "id": "a-npm-silly",
+      "title": "npm install --loglevel silly flood",
+      "inputs": ["logs/npm-silly.txt"],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 38124,
+          "mean": 38124,
+          "sigma": 0,
+          "min": 38124,
+          "max": 38124,
+          "samples": [38124, 38124, 38124]
+        },
+        "sieve_run_bytes": {
+          "n": 3,
+          "median": 516,
+          "mean": 516,
+          "sigma": 0,
+          "min": 516,
+          "max": 516,
+          "samples": [516, 516, 516]
+        },
+        "hook_bytes": {
+          "n": 3,
+          "median": 2794,
+          "mean": 2794,
+          "sigma": 0,
+          "min": 2794,
+          "max": 2794,
+          "samples": [2794, 2794, 2794]
+        },
+        "raw_tokens": {
+          "n": 3,
+          "median": 11547,
+          "mean": 11547,
+          "sigma": 0,
+          "min": 11547,
+          "max": 11547,
+          "samples": [11547, 11547, 11547]
+        },
+        "hook_tokens": {
+          "n": 3,
+          "median": 897,
+          "mean": 897,
+          "sigma": 0,
+          "min": 897,
+          "max": 897,
+          "samples": [897, 897, 897]
+        },
+        "exec_ms": {
+          "n": 3,
+          "median": 1487.11,
+          "mean": 1477.97,
+          "sigma": 20.98,
+          "min": 1453.97,
+          "max": 1492.83,
+          "samples": [1453.97, 1492.83, 1487.11]
+        },
+        "hook_ms": {
+          "n": 3,
+          "median": 20.71,
+          "mean": 22.18,
+          "sigma": 3.8,
+          "min": 19.34,
+          "max": 26.51,
+          "samples": [20.71, 19.34, 26.51]
+        }
+      }
+    },
+    {
+      "group": "a-sandbox",
+      "id": "a-git-log",
+      "title": "git log -n 120 history",
+      "inputs": ["git/log.txt"],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 30845,
+          "mean": 30845,
+          "sigma": 0,
+          "min": 30845,
+          "max": 30845,
+          "samples": [30845, 30845, 30845]
+        },
+        "sieve_run_bytes": {
+          "n": 3,
+          "median": 575,
+          "mean": 575,
+          "sigma": 0,
+          "min": 575,
+          "max": 575,
+          "samples": [575, 575, 575]
+        },
+        "hook_bytes": {
+          "n": 3,
+          "median": 11158,
+          "mean": 11158,
+          "sigma": 0,
+          "min": 11158,
+          "max": 11158,
+          "samples": [11158, 11158, 11158]
+        },
+        "raw_tokens": {
+          "n": 3,
+          "median": 10675,
+          "mean": 10675,
+          "sigma": 0,
+          "min": 10675,
+          "max": 10675,
+          "samples": [10675, 10675, 10675]
+        },
+        "hook_tokens": {
+          "n": 3,
+          "median": 3887,
+          "mean": 3887,
+          "sigma": 0,
+          "min": 3887,
+          "max": 3887,
+          "samples": [3887, 3887, 3887]
+        },
+        "exec_ms": {
+          "n": 3,
+          "median": 1496.61,
+          "mean": 1497.96,
+          "sigma": 13.45,
+          "min": 1485.24,
+          "max": 1512.03,
+          "samples": [1485.24, 1496.61, 1512.03]
+        },
+        "hook_ms": {
+          "n": 3,
+          "median": 29.36,
+          "mean": 29.37,
+          "sigma": 0.14,
+          "min": 29.23,
+          "max": 29.51,
+          "samples": [29.51, 29.36, 29.23]
+        }
+      }
+    },
+    {
+      "group": "a-sandbox",
+      "id": "a-github-issues",
+      "title": "GitHub API JSON payload (execa issues)",
+      "inputs": ["json/github-issues.txt"],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 154047,
+          "mean": 154047,
+          "sigma": 0,
+          "min": 154047,
+          "max": 154047,
+          "samples": [154047, 154047, 154047]
+        },
+        "sieve_run_bytes": {
+          "n": 3,
+          "median": 754,
+          "mean": 754,
+          "sigma": 0,
+          "min": 754,
+          "max": 754,
+          "samples": [754, 754, 754]
+        },
+        "hook_bytes": {
+          "n": 3,
+          "median": 14991,
+          "mean": 14991,
+          "sigma": 0,
+          "min": 14991,
+          "max": 14991,
+          "samples": [14991, 14991, 14991]
+        },
+        "raw_tokens": {
+          "n": 3,
+          "median": 46371,
+          "mean": 46371,
+          "sigma": 0,
+          "min": 46371,
+          "max": 46371,
+          "samples": [46371, 46371, 46371]
+        },
+        "hook_tokens": {
+          "n": 3,
+          "median": 4797,
+          "mean": 4797,
+          "sigma": 0,
+          "min": 4797,
+          "max": 4797,
+          "samples": [4797, 4797, 4797]
+        },
+        "exec_ms": {
+          "n": 3,
+          "median": 1485.53,
+          "mean": 1483.36,
+          "sigma": 4.98,
+          "min": 1477.67,
+          "max": 1486.89,
+          "samples": [1477.67, 1485.53, 1486.89]
+        },
+        "hook_ms": {
+          "n": 3,
+          "median": 63.88,
+          "mean": 63.15,
+          "sigma": 2.14,
+          "min": 60.75,
+          "max": 64.84,
+          "samples": [64.84, 63.88, 60.75]
+        }
+      }
+    },
+    {
+      "group": "a-sandbox",
+      "id": "a-html-docs",
+      "title": "Node.js HTML docs capture",
+      "inputs": ["html/node-path-docs.txt"],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 101125,
+          "mean": 101125,
+          "sigma": 0,
+          "min": 101125,
+          "max": 101125,
+          "samples": [101125, 101125, 101125]
+        },
+        "sieve_run_bytes": {
+          "n": 3,
+          "median": 466,
+          "mean": 466,
+          "sigma": 0,
+          "min": 466,
+          "max": 466,
+          "samples": [466, 466, 466]
+        },
+        "hook_bytes": {
+          "n": 3,
+          "median": 12060,
+          "mean": 12060,
+          "sigma": 0,
+          "min": 12060,
+          "max": 12060,
+          "samples": [12060, 12060, 12060]
+        },
+        "raw_tokens": {
+          "n": 3,
+          "median": 34229,
+          "mean": 34229,
+          "sigma": 0,
+          "min": 34229,
+          "max": 34229,
+          "samples": [34229, 34229, 34229]
+        },
+        "hook_tokens": {
+          "n": 3,
+          "median": 3145,
+          "mean": 3145,
+          "sigma": 0,
+          "min": 3145,
+          "max": 3145,
+          "samples": [3145, 3145, 3145]
+        },
+        "exec_ms": {
+          "n": 3,
+          "median": 1486.69,
+          "mean": 1482.05,
+          "sigma": 9.51,
+          "min": 1471.11,
+          "max": 1488.36,
+          "samples": [1488.36, 1486.69, 1471.11]
+        },
+        "hook_ms": {
+          "n": 3,
+          "median": 49.34,
+          "mean": 49.33,
+          "sigma": 0.17,
+          "min": 49.15,
+          "max": 49.5,
+          "samples": [49.34, 49.5, 49.15]
+        }
+      }
+    },
+    {
+      "group": "a-sandbox",
+      "id": "a-big-source",
+      "title": "Synthetic 70 KB TypeScript module",
+      "inputs": [],
+      "synthetic": true,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 101060,
+          "mean": 101060,
+          "sigma": 0,
+          "min": 101060,
+          "max": 101060,
+          "samples": [101060, 101060, 101060]
+        },
+        "sieve_run_bytes": {
+          "n": 3,
+          "median": 316,
+          "mean": 316,
+          "sigma": 0,
+          "min": 316,
+          "max": 316,
+          "samples": [316, 316, 316]
+        },
+        "hook_bytes": {
+          "n": 3,
+          "median": 749,
+          "mean": 749,
+          "sigma": 0,
+          "min": 749,
+          "max": 749,
+          "samples": [749, 749, 749]
+        },
+        "raw_tokens": {
+          "n": 3,
+          "median": 28949,
+          "mean": 28949,
+          "sigma": 0,
+          "min": 28949,
+          "max": 28949,
+          "samples": [28949, 28949, 28949]
+        },
+        "hook_tokens": {
+          "n": 3,
+          "median": 248,
+          "mean": 248,
+          "sigma": 0,
+          "min": 248,
+          "max": 248,
+          "samples": [248, 248, 248]
+        },
+        "exec_ms": {
+          "n": 3,
+          "median": 1487.4,
+          "mean": 1487.38,
+          "sigma": 1.55,
+          "min": 1485.83,
+          "max": 1488.92,
+          "samples": [1485.83, 1487.4, 1488.92]
+        },
+        "hook_ms": {
+          "n": 3,
+          "median": 32.46,
+          "mean": 32.29,
+          "sigma": 2.25,
+          "min": 29.97,
+          "max": 34.45,
+          "samples": [34.45, 29.97, 32.46]
+        }
+      }
+    },
+    {
+      "group": "b-retrieval",
+      "id": "b-node-path-docs",
+      "title": "Node.js path docs (index + search)",
+      "inputs": ["html/node-path-docs.txt"],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 101125,
+          "mean": 101125,
+          "sigma": 0,
+          "min": 101125,
+          "max": 101125,
+          "samples": [101125, 101125, 101125]
+        },
+        "search_bytes": {
+          "n": 3,
+          "median": 8629,
+          "mean": 8629,
+          "sigma": 0,
+          "min": 8629,
+          "max": 8629,
+          "samples": [8629, 8629, 8629]
+        },
+        "queries": {
+          "n": 3,
+          "median": 2,
+          "mean": 2,
+          "sigma": 0,
+          "min": 2,
+          "max": 2,
+          "samples": [2, 2, 2]
+        },
+        "queries_hit": {
+          "n": 3,
+          "median": 2,
+          "mean": 2,
+          "sigma": 0,
+          "min": 2,
+          "max": 2,
+          "samples": [2, 2, 2]
+        },
+        "answers_found": {
+          "n": 3,
+          "median": 2,
+          "mean": 2,
+          "sigma": 0,
+          "min": 2,
+          "max": 2,
+          "samples": [2, 2, 2]
+        },
+        "answers_expected": {
+          "n": 3,
+          "median": 2,
+          "mean": 2,
+          "sigma": 0,
+          "min": 2,
+          "max": 2,
+          "samples": [2, 2, 2]
+        },
+        "index_ms": {
+          "n": 3,
+          "median": 178.49,
+          "mean": 185.84,
+          "sigma": 14.61,
+          "min": 176.37,
+          "max": 202.67,
+          "samples": [178.49, 176.37, 202.67]
+        },
+        "search_ms": {
+          "n": 3,
+          "median": 92.52,
+          "mean": 92.18,
+          "sigma": 1.43,
+          "min": 90.62,
+          "max": 93.42,
+          "samples": [93.42, 90.62, 92.52]
+        }
+      }
+    },
+    {
+      "group": "b-retrieval",
+      "id": "b-git-history",
+      "title": "Git log stat history (index + search)",
+      "inputs": ["git/log-stat.txt"],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 35554,
+          "mean": 35554,
+          "sigma": 0,
+          "min": 35554,
+          "max": 35554,
+          "samples": [35554, 35554, 35554]
+        },
+        "search_bytes": {
+          "n": 3,
+          "median": 9638,
+          "mean": 9638,
+          "sigma": 0,
+          "min": 9638,
+          "max": 9638,
+          "samples": [9638, 9638, 9638]
+        },
+        "queries": {
+          "n": 3,
+          "median": 2,
+          "mean": 2,
+          "sigma": 0,
+          "min": 2,
+          "max": 2,
+          "samples": [2, 2, 2]
+        },
+        "queries_hit": {
+          "n": 3,
+          "median": 2,
+          "mean": 2,
+          "sigma": 0,
+          "min": 2,
+          "max": 2,
+          "samples": [2, 2, 2]
+        },
+        "answers_found": {
+          "n": 3,
+          "median": 1,
+          "mean": 1,
+          "sigma": 0,
+          "min": 1,
+          "max": 1,
+          "samples": [1, 1, 1]
+        },
+        "answers_expected": {
+          "n": 3,
+          "median": 1,
+          "mean": 1,
+          "sigma": 0,
+          "min": 1,
+          "max": 1,
+          "samples": [1, 1, 1]
+        },
+        "index_ms": {
+          "n": 3,
+          "median": 160.43,
+          "mean": 160.89,
+          "sigma": 1.2,
+          "min": 159.98,
+          "max": 162.25,
+          "samples": [160.43, 162.25, 159.98]
+        },
+        "search_ms": {
+          "n": 3,
+          "median": 88.9,
+          "mean": 89.06,
+          "sigma": 1.24,
+          "min": 87.9,
+          "max": 90.37,
+          "samples": [90.37, 87.9, 88.9]
+        }
+      }
+    },
+    {
+      "group": "b-retrieval",
+      "id": "b-fenced-code",
+      "title": "Markdown architecture guide (fenced block & zero markup leak)",
+      "inputs": [],
+      "synthetic": true,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 9253,
+          "mean": 9253,
+          "sigma": 0,
+          "min": 9253,
+          "max": 9253,
+          "samples": [9253, 9253, 9253]
+        },
+        "search_bytes": {
+          "n": 3,
+          "median": 681,
+          "mean": 681,
+          "sigma": 0,
+          "min": 681,
+          "max": 681,
+          "samples": [681, 681, 681]
+        },
+        "queries": {
+          "n": 3,
+          "median": 1,
+          "mean": 1,
+          "sigma": 0,
+          "min": 1,
+          "max": 1,
+          "samples": [1, 1, 1]
+        },
+        "queries_hit": {
+          "n": 3,
+          "median": 1,
+          "mean": 1,
+          "sigma": 0,
+          "min": 1,
+          "max": 1,
+          "samples": [1, 1, 1]
+        },
+        "answers_found": {
+          "n": 3,
+          "median": 2,
+          "mean": 2,
+          "sigma": 0,
+          "min": 2,
+          "max": 2,
+          "samples": [2, 2, 2]
+        },
+        "answers_expected": {
+          "n": 3,
+          "median": 2,
+          "mean": 2,
+          "sigma": 0,
+          "min": 2,
+          "max": 2,
+          "samples": [2, 2, 2]
+        },
+        "index_ms": {
+          "n": 3,
+          "median": 154.95,
+          "mean": 154.86,
+          "sigma": 0.28,
+          "min": 154.54,
+          "max": 155.08,
+          "samples": [154.95, 155.08, 154.54]
+        },
+        "search_ms": {
+          "n": 3,
+          "median": 87.05,
+          "mean": 86.99,
+          "sigma": 0.11,
+          "min": 86.86,
+          "max": 87.07,
+          "samples": [87.05, 87.07, 86.86]
+        }
+      }
+    },
+    {
+      "group": "c-batch",
+      "id": "c-triage-5",
+      "title": "Triage: vitest, tsc, eslint, npm log, git log (5 cmds, 4 queries)",
+      "inputs": [
+        "vitest/verbose-two-failures.txt",
+        "tsc/many-duplicates.txt",
+        "eslint/stylish-repeated.txt",
+        "logs/npm-silly.txt",
+        "git/log.txt"
+      ],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 89116,
+          "mean": 89116,
+          "sigma": 0,
+          "min": 89116,
+          "max": 89116,
+          "samples": [89116, 89116, 89116]
+        },
+        "batch_bytes": {
+          "n": 3,
+          "median": 12426,
+          "mean": 12426,
+          "sigma": 0,
+          "min": 12426,
+          "max": 12426,
+          "samples": [12426, 12426, 12426]
+        },
+        "commands": {
+          "n": 3,
+          "median": 5,
+          "mean": 5,
+          "sigma": 0,
+          "min": 5,
+          "max": 5,
+          "samples": [5, 5, 5]
+        },
+        "queries": {
+          "n": 3,
+          "median": 4,
+          "mean": 4,
+          "sigma": 0,
+          "min": 4,
+          "max": 4,
+          "samples": [4, 4, 4]
+        },
+        "batch_ms": {
+          "n": 3,
+          "median": 1978.09,
+          "mean": 1978.79,
+          "sigma": 16.55,
+          "min": 1962.6,
+          "max": 1995.68,
+          "samples": [1962.6, 1995.68, 1978.09]
+        }
+      }
+    },
+    {
+      "group": "c-batch",
+      "id": "c-small-control",
+      "title": "Small outputs (3 tiny cmds, 2 queries): honest negative-margin overhead",
+      "inputs": [],
+      "synthetic": false,
+      "ok": true,
+      "note": "control case (negative margin expected)",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 20,
+          "mean": 20,
+          "sigma": 0,
+          "min": 20,
+          "max": 20,
+          "samples": [20, 20, 20]
+        },
+        "batch_bytes": {
+          "n": 3,
+          "median": 539,
+          "mean": 539,
+          "sigma": 0,
+          "min": 539,
+          "max": 539,
+          "samples": [539, 539, 539]
+        },
+        "commands": {
+          "n": 3,
+          "median": 3,
+          "mean": 3,
+          "sigma": 0,
+          "min": 3,
+          "max": 3,
+          "samples": [3, 3, 3]
+        },
+        "queries": {
+          "n": 3,
+          "median": 2,
+          "mean": 2,
+          "sigma": 0,
+          "min": 2,
+          "max": 2,
+          "samples": [2, 2, 2]
+        },
+        "batch_ms": {
+          "n": 3,
+          "median": 1788.32,
+          "mean": 1792.11,
+          "sigma": 22.88,
+          "min": 1771.36,
+          "max": 1816.65,
+          "samples": [1788.32, 1771.36, 1816.65]
+        }
+      }
+    },
+    {
+      "group": "d-externalize",
+      "id": "d-synth-120k",
+      "title": "Synthetic log externalization (120 KB, first/mid/last markers)",
+      "inputs": [],
+      "synthetic": true,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 85350,
+          "mean": 85350,
+          "sigma": 0,
+          "min": 85350,
+          "max": 85350,
+          "samples": [85350, 85350, 85350]
+        },
+        "reply_bytes": {
+          "n": 3,
+          "median": 3032,
+          "mean": 3032,
+          "sigma": 0,
+          "min": 3032,
+          "max": 3032,
+          "samples": [3032, 3032, 3032]
+        },
+        "markers_found": {
+          "n": 3,
+          "median": 3,
+          "mean": 3,
+          "sigma": 0,
+          "min": 3,
+          "max": 3,
+          "samples": [3, 3, 3]
+        },
+        "markers_expected": {
+          "n": 3,
+          "median": 3,
+          "mean": 3,
+          "sigma": 0,
+          "min": 3,
+          "max": 3,
+          "samples": [3, 3, 3]
+        },
+        "exec_ms": {
+          "n": 3,
+          "median": 1492.58,
+          "mean": 1496.05,
+          "sigma": 6.73,
+          "min": 1491.77,
+          "max": 1503.81,
+          "samples": [1491.77, 1503.81, 1492.58]
+        },
+        "search_ms": {
+          "n": 3,
+          "median": 35.42,
+          "mean": 35.54,
+          "sigma": 0.57,
+          "min": 35.03,
+          "max": 36.16,
+          "samples": [35.42, 35.03, 36.16]
+        }
+      }
+    },
+    {
+      "group": "d-externalize",
+      "id": "d-synth-1m",
+      "title": "Synthetic log externalization (1 MB, first/mid/last markers)",
+      "inputs": [],
+      "synthetic": true,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 720165,
+          "mean": 720165,
+          "sigma": 0,
+          "min": 720165,
+          "max": 720165,
+          "samples": [720165, 720165, 720165]
+        },
+        "reply_bytes": {
+          "n": 3,
+          "median": 3091,
+          "mean": 3091,
+          "sigma": 0,
+          "min": 3091,
+          "max": 3091,
+          "samples": [3091, 3091, 3091]
+        },
+        "markers_found": {
+          "n": 3,
+          "median": 3,
+          "mean": 3,
+          "sigma": 0,
+          "min": 3,
+          "max": 3,
+          "samples": [3, 3, 3]
+        },
+        "markers_expected": {
+          "n": 3,
+          "median": 3,
+          "mean": 3,
+          "sigma": 0,
+          "min": 3,
+          "max": 3,
+          "samples": [3, 3, 3]
+        },
+        "exec_ms": {
+          "n": 3,
+          "median": 1569.81,
+          "mean": 1566.39,
+          "sigma": 7.79,
+          "min": 1557.47,
+          "max": 1571.88,
+          "samples": [1557.47, 1571.88, 1569.81]
+        },
+        "search_ms": {
+          "n": 3,
+          "median": 67.82,
+          "mean": 67.38,
+          "sigma": 1.18,
+          "min": 66.04,
+          "max": 68.28,
+          "samples": [66.04, 68.28, 67.82]
+        }
+      }
+    },
+    {
+      "group": "e-continuity",
+      "id": "e-debug-compaction",
+      "title": "Debugging session (4 real outputs → PreCompact → SessionStart(compact) + sieve_resume)",
+      "inputs": [
+        "vitest/verbose-two-failures.txt",
+        "tsc/many-duplicates.txt",
+        "eslint/stylish-repeated.txt",
+        "git/log.txt"
+      ],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 50992,
+          "mean": 50992,
+          "sigma": 0,
+          "min": 50992,
+          "max": 50992,
+          "samples": [50992, 50992, 50992]
+        },
+        "hooks_left_bytes": {
+          "n": 3,
+          "median": 20817,
+          "mean": 20817,
+          "sigma": 0,
+          "min": 20817,
+          "max": 20817,
+          "samples": [20817, 20817, 20817]
+        },
+        "compact_block_bytes": {
+          "n": 3,
+          "median": 789,
+          "mean": 789,
+          "sigma": 0,
+          "min": 789,
+          "max": 789,
+          "samples": [789, 789, 789]
+        },
+        "resume_bytes": {
+          "n": 3,
+          "median": 749,
+          "mean": 749,
+          "sigma": 0,
+          "min": 749,
+          "max": 749,
+          "samples": [749, 749, 749]
+        },
+        "recall_found": {
+          "n": 3,
+          "median": 1,
+          "mean": 1,
+          "sigma": 0,
+          "min": 1,
+          "max": 1,
+          "samples": [1, 1, 1]
+        }
+      }
+    },
+    {
+      "group": "e-continuity",
+      "id": "e-long-40-outputs",
+      "title": "Long session (40 seeded ~20 KB outputs → compaction → cross-turn recall)",
+      "inputs": [],
+      "synthetic": true,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 1020506,
+          "mean": 1020506,
+          "sigma": 0,
+          "min": 1020506,
+          "max": 1020506,
+          "samples": [1020506, 1020506, 1020506]
+        },
+        "hooks_left_bytes": {
+          "n": 3,
+          "median": 276267,
+          "mean": 276267,
+          "sigma": 0,
+          "min": 276267,
+          "max": 276267,
+          "samples": [276267, 276267, 276267]
+        },
+        "compact_block_bytes": {
+          "n": 3,
+          "median": 573,
+          "mean": 573,
+          "sigma": 0,
+          "min": 573,
+          "max": 573,
+          "samples": [573, 573, 573]
+        },
+        "recall_bytes": {
+          "n": 3,
+          "median": 260,
+          "mean": 260,
+          "sigma": 0,
+          "min": 260,
+          "max": 260,
+          "samples": [260, 260, 260]
+        },
+        "recall_found": {
+          "n": 3,
+          "median": 1,
+          "mean": 1,
+          "sigma": 0,
+          "min": 1,
+          "max": 1,
+          "samples": [1, 1, 1]
+        }
+      }
+    },
+    {
+      "group": "f-hook-redirect",
+      "id": "f-read-big-source",
+      "title": "PreToolUse Read large TS file (outline / smart redirect)",
+      "inputs": [],
+      "synthetic": true,
+      "ok": false,
+      "note": "expected decision=1, got=0",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 101060,
+          "mean": 101060,
+          "sigma": 0,
+          "min": 101060,
+          "max": 101060,
+          "samples": [101060, 101060, 101060]
+        },
+        "entered_bytes": {
+          "n": 3,
+          "median": 6596,
+          "mean": 38084,
+          "sigma": 54538.82,
+          "min": 6596,
+          "max": 101060,
+          "samples": [101060, 6596, 6596]
+        },
+        "decision": {
+          "n": 3,
+          "median": 1,
+          "mean": 0.67,
+          "sigma": 0.58,
+          "min": 0,
+          "max": 1,
+          "samples": [0, 1, 1]
+        },
+        "hook_ms": {
+          "n": 3,
+          "median": 5.82,
+          "mean": 5.2,
+          "sigma": 1.36,
+          "min": 3.64,
+          "max": 6.14,
+          "samples": [3.64, 6.14, 5.82]
+        }
+      }
+    },
+    {
+      "group": "f-hook-redirect",
+      "id": "f-read-small-file",
+      "title": "PreToolUse Read small file (allowed untouched)",
+      "inputs": [],
+      "synthetic": true,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 26,
+          "mean": 26,
+          "sigma": 0,
+          "min": 26,
+          "max": 26,
+          "samples": [26, 26, 26]
+        },
+        "entered_bytes": {
+          "n": 3,
+          "median": 26,
+          "mean": 26,
+          "sigma": 0,
+          "min": 26,
+          "max": 26,
+          "samples": [26, 26, 26]
+        },
+        "decision": {
+          "n": 3,
+          "median": 0,
+          "mean": 0,
+          "sigma": 0,
+          "min": 0,
+          "max": 0,
+          "samples": [0, 0, 0]
+        },
+        "hook_ms": {
+          "n": 3,
+          "median": 8.28,
+          "mean": 8.71,
+          "sigma": 1.99,
+          "min": 6.97,
+          "max": 10.89,
+          "samples": [6.97, 10.89, 8.28]
+        }
+      }
+    },
+    {
+      "group": "f-hook-redirect",
+      "id": "f-bash-big-dump",
+      "title": "PostToolUse Bash 60 KB vitest/git dump (replaced by receipt)",
+      "inputs": ["git/log.txt"],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 30845,
+          "mean": 30845,
+          "sigma": 0,
+          "min": 30845,
+          "max": 30845,
+          "samples": [30845, 30845, 30845]
+        },
+        "entered_bytes": {
+          "n": 3,
+          "median": 11158,
+          "mean": 11158,
+          "sigma": 0,
+          "min": 11158,
+          "max": 11158,
+          "samples": [11158, 11158, 11158]
+        },
+        "decision": {
+          "n": 3,
+          "median": 1,
+          "mean": 1,
+          "sigma": 0,
+          "min": 1,
+          "max": 1,
+          "samples": [1, 1, 1]
+        },
+        "hook_ms": {
+          "n": 3,
+          "median": 27.19,
+          "mean": 26.83,
+          "sigma": 1.09,
+          "min": 25.6,
+          "max": 27.7,
+          "samples": [25.6, 27.7, 27.19]
+        }
+      }
+    },
+    {
+      "group": "f-hook-redirect",
+      "id": "f-bash-small-ok",
+      "title": "PostToolUse Bash tiny git status (allowed untouched)",
+      "inputs": [],
+      "synthetic": true,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "raw_bytes": {
+          "n": 3,
+          "median": 33,
+          "mean": 33,
+          "sigma": 0,
+          "min": 33,
+          "max": 33,
+          "samples": [33, 33, 33]
+        },
+        "entered_bytes": {
+          "n": 3,
+          "median": 33,
+          "mean": 33,
+          "sigma": 0,
+          "min": 33,
+          "max": 33,
+          "samples": [33, 33, 33]
+        },
+        "decision": {
+          "n": 3,
+          "median": 0,
+          "mean": 0,
+          "sigma": 0,
+          "min": 0,
+          "max": 0,
+          "samples": [0, 0, 0]
+        },
+        "hook_ms": {
+          "n": 3,
+          "median": 9,
+          "mean": 8.25,
+          "sigma": 2.64,
+          "min": 5.32,
+          "max": 10.44,
+          "samples": [5.32, 9, 10.44]
+        }
+      }
+    },
+    {
+      "group": "g-overhead",
+      "id": "g-hook-claude-code",
+      "title": "Hook latency: claude-code (PreToolUse, warm daemon)",
+      "inputs": [],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "hook_ms": {
+          "n": 3,
+          "median": 3.51,
+          "mean": 9.69,
+          "sigma": 10.75,
+          "min": 3.45,
+          "max": 22.1,
+          "samples": [3.45, 22.1, 3.51]
+        }
+      }
+    },
+    {
+      "group": "g-overhead",
+      "id": "g-hook-cursor",
+      "title": "Hook latency: cursor (beforeShellExecution, warm daemon)",
+      "inputs": [],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "hook_ms": {
+          "n": 3,
+          "median": 3.16,
+          "mean": 3.17,
+          "sigma": 0.2,
+          "min": 2.98,
+          "max": 3.37,
+          "samples": [3.16, 2.98, 3.37]
+        }
+      }
+    },
+    {
+      "group": "g-overhead",
+      "id": "g-hook-gemini-cli",
+      "title": "Hook latency: gemini-cli (BeforeTool, warm daemon)",
+      "inputs": [],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "hook_ms": {
+          "n": 3,
+          "median": 3.37,
+          "mean": 9.61,
+          "sigma": 10.85,
+          "min": 3.32,
+          "max": 22.14,
+          "samples": [3.37, 3.32, 22.14]
+        }
+      }
+    },
+    {
+      "group": "g-overhead",
+      "id": "g-hook-qwen-code",
+      "title": "Hook latency: qwen-code (PreToolUse, warm daemon)",
+      "inputs": [],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "hook_ms": {
+          "n": 3,
+          "median": 21.92,
+          "mean": 15.97,
+          "sigma": 10.78,
+          "min": 3.52,
+          "max": 22.46,
+          "samples": [22.46, 21.92, 3.52]
+        }
+      }
+    },
+    {
+      "group": "g-overhead",
+      "id": "g-hook-copilot-cli",
+      "title": "Hook latency: copilot-cli (preToolUse, warm daemon)",
+      "inputs": [],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "hook_ms": {
+          "n": 3,
+          "median": 22.2,
+          "mean": 16.03,
+          "sigma": 10.88,
+          "min": 3.46,
+          "max": 22.42,
+          "samples": [3.46, 22.42, 22.2]
+        }
+      }
+    },
+    {
+      "group": "g-overhead",
+      "id": "g-hook-codex",
+      "title": "Hook latency: codex (PreToolUse, warm daemon)",
+      "inputs": [],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "hook_ms": {
+          "n": 3,
+          "median": 22.57,
+          "mean": 22.71,
+          "sigma": 0.5,
+          "min": 22.3,
+          "max": 23.26,
+          "samples": [22.3, 22.57, 23.26]
+        }
+      }
+    },
+    {
+      "group": "g-overhead",
+      "id": "g-hook-opencode",
+      "title": "Hook latency: opencode (tool.execute.before, warm daemon)",
+      "inputs": [],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "hook_ms": {
+          "n": 3,
+          "median": 3.86,
+          "mean": 9.88,
+          "sigma": 10.83,
+          "min": 3.39,
+          "max": 22.38,
+          "samples": [3.39, 3.86, 22.38]
+        }
+      }
+    },
+    {
+      "group": "g-overhead",
+      "id": "g-search-latency-1mb",
+      "title": "sieve_search latency (20 queries over +1 MB indexed corpus)",
+      "inputs": ["html/node-path-docs.txt", "git/log.txt"],
+      "synthetic": false,
+      "ok": true,
+      "note": "",
+      "error": null,
+      "metrics": {
+        "indexed_bytes": {
+          "n": 3,
+          "median": 1055904,
+          "mean": 1055904,
+          "sigma": 0,
+          "min": 1055904,
+          "max": 1055904,
+          "samples": [1055904, 1055904, 1055904]
+        },
+        "search_p50_ms": {
+          "n": 3,
+          "median": 2.01,
+          "mean": 2.02,
+          "sigma": 0.05,
+          "min": 1.98,
+          "max": 2.08,
+          "samples": [1.98, 2.08, 2.01]
+        },
+        "search_p95_ms": {
+          "n": 3,
+          "median": 2.89,
+          "mean": 2.85,
+          "sigma": 0.12,
+          "min": 2.71,
+          "max": 2.94,
+          "samples": [2.71, 2.94, 2.89]
+        }
+      }
+    }
+  ]
+}

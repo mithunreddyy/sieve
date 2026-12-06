@@ -8,10 +8,12 @@ import { renderLineEval } from "./lines.ts";
 import { renderLongReplay, runLongReplay } from "./long_replay.ts";
 import { loadRecords, renderMatrix } from "./matrix.ts";
 import { analysePaired, renderPaired } from "./paired.ts";
+import { renderProbeReport, runSearchProbes } from "./probes.ts";
 import { runReadBench } from "./reads.ts";
 import { type ReplayRow, runFixtureReplay, runSyntheticReplay } from "./replay.ts";
 import { runRerankEval } from "./rerank.ts";
 import { renderSearchEval, runSearchEval, SEARCH_GRID } from "./searcheval.ts";
+import { renderBenchSuiteMarkdown, runBenchSuite } from "./suite.ts";
 import { renderTrainingReport, runTrainingLoop } from "./tune.ts";
 
 const which = process.argv[2] ?? "all";
@@ -195,6 +197,33 @@ if (which === "train") {
     process.exit(r.passed ? 0 : 1);
   }
   console.log(renderTrainingReport(r));
+  if (!r.passed) failed = true;
+}
+
+if (which === "suite") {
+  const args = process.argv.slice(3);
+  const runsIdx = args.indexOf("--runs");
+  const runs = runsIdx !== -1 ? Number(args[runsIdx + 1] ?? 3) : 3;
+  const write = args.includes("--write");
+  const json = args.includes("--json");
+  const skip = new Set(runsIdx !== -1 ? [args[runsIdx + 1]] : []);
+  const filter = args.find((a) => !a.startsWith("--") && !skip.has(a));
+  const r = await runBenchSuite({ runs, ...(filter ? { filter } : {}), write });
+  if (json) {
+    console.log(JSON.stringify(r, null, 2));
+  } else {
+    console.log(renderBenchSuiteMarkdown(r));
+  }
+  if (r.errors > 0) failed = true;
+}
+
+if (which === "probes") {
+  const r = await runSearchProbes();
+  if (process.argv.includes("--json")) {
+    console.log(JSON.stringify(r, null, 2));
+  } else {
+    console.log(renderProbeReport(r));
+  }
   if (!r.passed) failed = true;
 }
 
